@@ -1,9 +1,10 @@
-import { Boxes, ChartNoAxesColumnIncreasing, ChevronDown, House, LogOut, Menu, Package, Settings2, Sparkles, UsersRound } from "lucide-react";
+import { Boxes, ChartNoAxesColumnIncreasing, House, LogOut, Menu, Package, PanelLeftClose, PanelLeftOpen, Search, Settings2, Sparkles, UsersRound } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Coordinator } from "../types/auth";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { ThemeButton } from "./Theme";
 import DatabaseBadge from "./DatabaseBadge";
-import { validOrderContext, withOrder } from "../api/orderContext";
+import { displayOrderReference, validOrderContext, withOrder } from "../api/orderContext";
 import { ordersApi } from "../api/orders";
 import { useQuery } from "../api/useQuery";
 import type { Dashboard } from "../types/orders";
@@ -46,13 +47,21 @@ export default function Layout({ coordinator, signOut }: { coordinator: Coordina
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
-  const managementMenu = useRef<HTMLDetailsElement>(null);
-  const managementSummary = useRef<HTMLElement>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const [search, setSearch] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const profile = useRef<HTMLDetailsElement>(null);
+  const profileTrigger = useRef<HTMLElement>(null);
   const activeSection = new URLSearchParams(location.search).get("section");
   useEffect(() => {
     setMenuOpen(false);
-    if (managementMenu.current) managementMenu.current.open = false;
+    setSearchOpen(false);
+    setSearch("");
+    if (profile.current) profile.current.open = false;
   }, [location.key]);
+  useEffect(() => {
+    if (menuOpen) document.querySelector<HTMLAnchorElement>("#main-navigation a")?.focus();
+  }, [menuOpen]);
   // Refresh after navigation so alerts reflect changes made on other screens.
   const loadDashboard = useMemo(() => ordersApi.dashboard.bind(ordersApi), [location.key]);
   const dashboard = useQuery(loadDashboard, true);
@@ -78,47 +87,81 @@ export default function Layout({ coordinator, signOut }: { coordinator: Coordina
     if (location.pathname === "/notifications") markRead(groups.map((group) => group.version));
   }, [groups, location.pathname, markRead]);
   const context = validOrderContext(location.pathname.split("/")[2]) || validOrderContext(new URLSearchParams(location.search).get("order"));
-  return <div className="shell">
-    <a className="skip-link" href="#main-content">Skip to content</a>
-    <header className="header" onKeyDown={event => {
+  const query = search.trim().toLowerCase();
+  const sections = [...tabs.map(item => ({ label: item.label, path: item.to })),
+    ...(isLive ? management.map(item => ({ label: item.label, path: `/setup?section=${item.section}` })) : []),
+    { label: "Settings", path: "/settings" }, { label: "Notifications", path: "/notifications" }];
+  const matches = query ? [...sections,
+    ...(dashboard.data?.activeOrders.map(order => ({
+      label: `${displayOrderReference(order.id)} · ${order.customer}`, path: `/orders/${encodeURIComponent(order.id)}`,
+    })) ?? [])].filter(item => item.label.toLowerCase().includes(query)).slice(0, 8) : [];
+  return <div className={`shell premium-shell${collapsed ? " premium-shell--collapsed" : ""}${menuOpen ? " premium-shell--menu-open" : ""}`}
+    onKeyDown={event => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (managementMenu.current?.open) {
-        managementMenu.current.open = false;
-        managementSummary.current?.focus();
-      } else if (menuOpen) {
-        setMenuOpen(false);
-        menuButton.current?.focus();
-      }
+      if (profile.current?.open) { profile.current.open = false; profileTrigger.current?.focus(); }
+      if (menuOpen) { setMenuOpen(false); menuButton.current?.focus(); }
     }}>
-      <div className="header-inner">
-        <Brand />
-        <button ref={menuButton} type="button" className="icon-button top-menu-toggle" aria-controls="main-navigation"
-          aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>
-          <Menu size={20} aria-hidden="true" /> Menu
+    <a className="skip-link" href="#main-content">Skip to content</a>
+    <aside className="premium-sidebar">
+      <div className="sidebar-brand"><Brand />
+        <button type="button" className="icon-button sidebar-collapse" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} aria-controls="main-navigation"
+          onClick={() => setCollapsed(value => !value)}>
+          {collapsed ? <PanelLeftOpen size={19} aria-hidden="true" /> : <PanelLeftClose size={19} aria-hidden="true" />}
         </button>
-        <nav id="main-navigation" className={`nav top-nav${menuOpen ? " top-nav--open" : ""}`} aria-label="Main navigation">
-          {tabs.map(({ to, label, icon: Icon }) => (
-            <NavLink end={to === "/"} key={to} to={["/work", "/earnings", "/yukti-ai"].includes(to) ? withOrder(to, context) : to}><Icon size={18} aria-hidden="true" /><span>{label}</span></NavLink>
-          ))}
-          {isLive && <details ref={managementMenu} className="top-management">
-            <summary ref={managementSummary} className={location.pathname === "/setup" ? "top-management--active" : undefined}>
-              <Settings2 size={18} aria-hidden="true" /> Manage <ChevronDown size={15} aria-hidden="true" />
-            </summary>
-            <div className="top-management-links">
-              {management.map(({ section, label, icon: Icon }) => <Link key={section} to={`/setup?section=${section}`}
-                aria-current={location.pathname === "/setup" && activeSection === section ? "page" : undefined}>
-                <Icon size={18} aria-hidden="true" /> {label}
-              </Link>)}
-            </div>
-          </details>}
-        </nav>
-        <div className="header-account">
-          <NotificationBell key={location.pathname} {...notifications} seen={seen} onRead={markRead} />
-          <button type="button" className="icon-button" aria-label="Sign out" onClick={signOut} title="Sign out"><LogOut size={19} aria-hidden="true" /></button>
-        </div>
+      </div>
+      <nav id="main-navigation" className="sidebar-links" aria-label="Main navigation">
+        {tabs.map(({ to, label, icon: Icon }) =>
+          <NavLink end={to === "/"} key={to} to={["/work", "/earnings", "/yukti-ai"].includes(to) ? withOrder(to, context) : to} title={label}>
+            <Icon size={19} aria-hidden="true" /><span>{label}</span>
+          </NavLink>)}
+        {isLive && <div className="sidebar-section">
+          {management.map(({ section, label, icon: Icon }) => <Link key={section} title={label} to={`/setup?section=${section}`}
+            aria-current={location.pathname === "/setup" && activeSection === section ? "page" : undefined}>
+            <Icon size={19} aria-hidden="true" /><span>{label}</span>
+          </Link>)}
+        </div>}
+        <div className="sidebar-section"><NavLink to="/settings" title="Settings"><Settings2 size={19} aria-hidden="true" /><span>Settings</span></NavLink></div>
+      </nav>
+    </aside>
+    <header className="premium-header">
+      <div className="premium-mobile">
+        <button ref={menuButton} type="button" className="icon-button" aria-label="Menu" aria-controls="main-navigation"
+          aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><Menu size={20} aria-hidden="true" /></button>
+        <Brand />
+      </div>
+      <div className="workspace-search" onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setSearchOpen(false);
+      }} onKeyDown={event => { if (event.key === "Escape") { setSearchOpen(false); event.stopPropagation(); } }}>
+        <Search size={18} aria-hidden="true" />
+        <input type="search" aria-label="Search pages and active orders" placeholder="Search pages and active orders"
+          value={search} onFocus={() => setSearchOpen(true)} onChange={event => { setSearch(event.target.value); setSearchOpen(true); }} />
+        {searchOpen && query && <div className="search-results" aria-label="Search results">
+          {matches.length ? matches.map(item => <Link key={item.path} to={item.path}>{item.label}</Link>)
+            : <p role="status">No matching pages or active orders.</p>}
+        </div>}
+      </div>
+      <div className="header-account">
+        <ThemeButton />
+        <NotificationBell key={location.pathname} {...notifications} seen={seen} onRead={markRead} />
+        <details className="coordinator-menu" ref={profile} onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+        }}>
+          <summary className="icon-button coordinator-avatar" role="button" aria-label="Coordinator menu" ref={profileTrigger}>
+            {coordinator.name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase() || "C"}
+          </summary>
+          <div className="coordinator-popover"><strong>{coordinator.name}</strong>
+            <Link className="button button--outline" to="/settings"><Settings2 size={17} aria-hidden="true" /> Settings</Link>
+            <button type="button" className="button button--outline" onClick={signOut}><LogOut size={17} aria-hidden="true" /> Sign out</button>
+          </div>
+        </details>
       </div>
     </header>
-    <main id="main-content" className="main" tabIndex={-1}><Outlet context={{ ...coordinator, dashboard, notifications } satisfies WorkspaceContext} /></main>
+    <main id="main-content" className="main" tabIndex={-1}>
+      <div className="workspace-page" key={location.pathname}>
+        <Outlet context={{ ...coordinator, dashboard, notifications } satisfies WorkspaceContext} />
+      </div>
+    </main>
     <footer className="footer"><span>Synthetic data</span>{isLive && <DatabaseBadge />}</footer>
   </div>;
 }

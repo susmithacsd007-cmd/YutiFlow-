@@ -1,5 +1,5 @@
-import { ClipboardCheck, ClipboardList, Clock3, ListChecks } from "lucide-react";
-import { useCallback, useRef, useState, type FormEvent } from "react";
+import { ClipboardCheck, ClipboardList, Clock3, Columns3, List, ListChecks } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { isLive, request, retryKey } from "../api/client";
 import { ordersApi } from "../api/orders";
@@ -8,6 +8,7 @@ import { Button, Card, EmptyState, Field, LoadError, OverviewMetrics, PageHeadin
 import { displayOrderReference, validOrderContext } from "../api/orderContext";
 import { dateTimeLabel } from "../components/orderDisplay";
 import ProductionPanel, { loadProduction } from "../components/ProductionPanel";
+import { AssignmentBoard, type WorkAssignment } from "../components/AssignmentBoard";
 import type { Order } from "../types/orders";
 
 interface Window {
@@ -21,14 +22,10 @@ interface Window {
 }
 interface Member { id: number; hasPhone: number }
 interface Task { id: number; name: string; hoursPerUnit: number; setupHours: number; payMethod: string; payRate: number }
-interface Allocation {
-  id: number; orderId: string; memberName: string; task: string; quantity: number; hours: number;
-  startsAt: string; endsAt: string; status: string;
-}
 
 const loadWork = async () => {
   const [orders, windows, members, allocations] = await Promise.all([
-    ordersApi.list(), request<Window[]>("/availability"), request<Member[]>("/members"), request<Allocation[]>("/work"),
+    ordersApi.list(), request<Window[]>("/availability"), request<Member[]>("/members"), request<WorkAssignment[]>("/work"),
   ]);
   return { orders, windows, members, allocations };
 };
@@ -117,6 +114,14 @@ export default function Work() {
   const orderId = validOrderContext(params.get("order"));
   const [assigning, setAssigning] = useState(Boolean(orderId));
   const [notice, setNotice] = useState("");
+  const [view, setView] = useState<"list" | "board">("list");
+  const [reviewId, setReviewId] = useState<number>();
+  useEffect(() => {
+    if (view !== "list" || reviewId === undefined) return;
+    const row = document.getElementById(`assignment-${reviewId}`);
+    row?.focus();
+    setReviewId(undefined);
+  }, [reviewId, view]);
   const query = useCallback(() => { void refresh; return isLive ? loadWork() : Promise.resolve(undefined); }, [refresh]);
   const productionQuery = useCallback(() => {
     void productionRefresh;
@@ -150,16 +155,25 @@ export default function Work() {
     <div className="feature-sections">
       <div id="work-allocation">
         <Card>
-          <h2>Work allocation</h2>
+          <div className="spread assignment-heading">
+            <h2>Work allocation</h2>
+            <div className="assignment-switch" role="group" aria-label="Assignment view">
+              <Button className="button--outline" aria-pressed={view === "list"} onClick={() => setView("list")}><List size={17} aria-hidden="true" /> List</Button>
+              <Button className="button--outline" aria-pressed={view === "board"} onClick={() => setView("board")}><Columns3 size={17} aria-hidden="true" /> Board</Button>
+            </div>
+          </div>
           {notice && <p className="confirmation-notice" role="status">{notice}</p>}
-          {error ? <LoadError message={error} onRetry={retryWork} /> : isLive && !data ? <State kind="loading">Loading work allocations…</State> :
-            !assigned?.length ? <EmptyState icon={ClipboardList} title="No work assigned yet"
+          {error ? <LoadError message={error} onRetry={() => { retryWork(); retryProduction(); }} /> : isLive && !data ? <State kind="loading">Loading work allocations…</State> :
+            !data?.allocations.length ? <EmptyState icon={ClipboardList} title="No work assigned yet"
               description="Once an order is confirmed and work is allocated to members, their tasks and production progress will appear here.">
               {canAssign
                 ? <Button className="button--outline" onClick={() => setAssigning(true)}>Assign work</Button>
                 : <Link className="button button--outline" to="/orders">View orders</Link>}
             </EmptyState> : null}
-          {!error && Boolean(data?.allocations.length) && <ul className="split-list">{data?.allocations.map(entry => <li key={entry.id}>
+          {!error && data && view === "board" && <AssignmentBoard assignments={data.allocations}
+            progress={production.error ? [] : production.data ?? []}
+            onReview={id => { setReviewId(id); setView("list"); }} />}
+          {!error && view === "list" && Boolean(data?.allocations.length) && <ul className="split-list">{data?.allocations.map(entry => <li key={entry.id} id={`assignment-${entry.id}`} tabIndex={-1}>
               <div className="spread"><strong>{entry.memberName} · {entry.task}</strong>
                 <Link className="inline-link" to={`/orders/${entry.orderId}`}>{displayOrderReference(entry.orderId)}</Link></div>
               <p>{entry.quantity} units · {entry.hours} h · {entry.status}</p>
@@ -179,7 +193,7 @@ export default function Work() {
           </div>}
         </Card>
       </div>
-      <div id="production-handover">
+      <div id="production-handover" tabIndex={-1}>
         <ProductionPanel data={production.data} error={production.error} sample={!isLive} onRefresh={retryProduction} />
       </div>
       <Card>

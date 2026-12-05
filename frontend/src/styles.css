@@ -630,3 +630,35 @@ progress, progress::-webkit-progress-bar { background: #e1e9e1; }
   .intake-options .button { width: 100%; justify-content: flex-start; padding: 7px 9px; text-align: left; }
   .intake-options svg { flex: none; }
 }
+
+/* Actionable dashboard metrics and assignment board */
+.today-metric { position: relative; min-height: 96px; padding-block: 13px; }
+.today-metric dt { width: 100%; }
+.today-metric dt a { display: flex; width: 100%; align-items: flex-start; gap: 7px; }
+.today-metric dt a::after { content: ""; position: absolute; inset: 0; }
+.today-metric dt a:focus-visible { outline: none; }
+.today-metric:focus-within { outline: 2px solid var(--accent); outline-offset: -3px; z-index: 1; }
+.today-metric:hover { background: #345649; }
+.today-metric dd { margin-bottom: 7px; font-variant-numeric: tabular-nums; }
+.today-metric-arrow { margin-left: auto; }
+.assignment-switch { display: flex; flex-wrap: wrap; gap: 5px; }
+.assignment-switch .button { min-height: 44px; }
+.assignment-switch [aria-pressed="true"] { border-color: #789d81; background: #e4efd0; }
+.assignment-board-note { margin-block: 10px 12px; }
+.assignment-board { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,222px),1fr)); gap: 10px; }
+.assignment-lane { min-width: 0; padding: 10px; background: #f2f5ef; border: 1px solid var(--border); border-radius: var(--surface-radius); }
+.assignment-lane > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.assignment-lane h3 { display: flex; align-items: center; gap: 6px; color: var(--deep); font-size: .97rem; font-weight: 750; }
+.assignment-lane > header span { padding: 1px 8px; background: #e4efd0; color: var(--deep); border-radius: 6px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.assignment-lane ul { display: grid; gap: 8px; }
+.assignment-lane-empty { padding-block: 9px; }
+.assignment-card { min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--paper); overflow-wrap: anywhere; }
+.assignment-card h4 { font-weight: 750; }
+.assignment-card p { margin-top: 3px; font-size: .91rem; }
+.assignment-card .button { margin-top: 8px; min-height: 44px; text-align: left; }
+.assignment-order-link { display: inline-flex; align-items: center; min-height: 44px; }
+#production-handover, [id^="assignment-"], [id^="production-assignment-"] { scroll-margin-top: 18px; }
+@media (max-width: 440px) {
+  .today-metric { padding-inline: 9px; }
+  .today-metric-arrow { display: none; }
+}

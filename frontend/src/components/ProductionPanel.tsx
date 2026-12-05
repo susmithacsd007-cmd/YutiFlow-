@@ -1,7 +1,7 @@
 import { StatusIndicator } from "./StatusIndicator";
 import { displayOrderReference } from "../api/orderContext";
-import { useRef, useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { PackageCheck } from "lucide-react";
 import { dateTimeLabel, quantityLabel } from "./orderDisplay";
 import { request, retryKey } from "../api/client";
@@ -82,17 +82,26 @@ export default function ProductionPanel({ data, error, sample, onRefresh }: {
   data?: Entry[]; error?: string; sample: boolean; onRefresh: () => void;
 }) {
   const [params] = useSearchParams();
+  const { hash, key } = useLocation();
   const [openAllocation, setOpenAllocation] = useState<number>();
   const [notice, setNotice] = useState("");
   const order = params.get("order");
   const relevant = order && data?.some((entry) => entry.orderId === order) ? data.filter((entry) => entry.orderId === order) : data;
+  const requestedId = /^#production-assignment-(\d+)$/.exec(hash)?.[1];
+  const canOpen = Boolean(!error && relevant?.some(entry => String(entry.id) === requestedId));
+  useEffect(() => {
+    if (hash === "#production-handover") document.getElementById("production-handover")?.focus();
+    if (!requestedId || !canOpen) return;
+    setOpenAllocation(Number(requestedId));
+    document.getElementById(`production-assignment-${requestedId}`)?.focus();
+  }, [hash, key, requestedId, canOpen]);
   return <Card className="ai-form">
     <div className="spread"><h2>Production and handover</h2>{!sample && <Link className="inline-link" to="/setup?section=members">Update availability</Link>}</div>
     {notice && <p role="status" className="confirmation-notice ai-form">{notice}</p>}
     {error ? <LoadError message={error} onRetry={onRefresh} /> : !sample && !data ? <State kind="loading">Loading production…</State> :
       !relevant?.length ? <EmptyState icon={PackageCheck} title="Track production and handovers"
         description="After work is assigned, record completed quantities and what members hand over here." /> :
-      <ul className="split-list">{relevant.map((entry) => <li key={entry.id}>
+      <ul className="split-list">{relevant.map((entry) => <li key={entry.id} id={`production-assignment-${entry.id}`} tabIndex={-1}>
         <div className="spread"><strong>{entry.member}{entry.product ? ` · ${entry.product}` : ""}{entry.task ? ` · ${entry.task}` : ""}</strong><Link className="inline-link" to={`/orders/${entry.orderId}`}>{displayOrderReference(entry.orderId)}</Link></div>
         <dl className="quote-values production-counts">
           <div><dt>Assigned</dt><dd>{entry.assigned}</dd></div>

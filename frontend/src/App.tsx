@@ -7,6 +7,7 @@ import Setup from "./pages/Setup";
 import Register from "./pages/Register";
 import Layout from "./components/Layout";
 import Home from "./pages/Home";
+import Settings from "./pages/Settings";
 import Notifications from "./pages/Notifications";
 import Login from "./pages/Login";
 import Orders from "./pages/Orders";
@@ -18,7 +19,7 @@ import Work from "./pages/Work";
 import { State } from "./components/ui";
 import type { Coordinator } from "./types/auth";
 
-const protectedPaths = new Set(["/", "/orders", "/work", "/yukti-ai", "/earnings", "/setup", "/notifications"]);
+const protectedPaths = new Set(["/", "/orders", "/work", "/yukti-ai", "/earnings", "/setup", "/notifications", "/settings"]);
 
 export default function App() {
   const [coordinator, setCoordinator] = useState<Coordinator | null>();
@@ -64,6 +65,7 @@ export default function App() {
       ? <Layout coordinator={coordinator} signOut={signOut} />
       : <Navigate replace to="/login" state={{ from: location.pathname + location.search }} />}>
       <Route index element={<Home />} />
+      <Route path="/settings" element={<Settings />} />
       <Route path="/notifications" element={<Notifications />} />
       <Route path="/setup" element={<Setup />} />
       <Route path="/orders" element={<Orders />} />

@@ -37,17 +37,20 @@ export function alertSeverity(alert: Alert): { tone: StatusTone; label: string }
   return { tone: "warning", label: "Warning" };
 }
 
+function alertAction(alert: Alert) {
+  const title = alert.title.toLowerCase();
+  if (/production|handover|quality/.test(title)) return { path: withOrder("/work", alert.orderId ?? ""), label: "Update progress" };
+  if (/availability changed|capacity/.test(title) && isLive) return { path: "/setup?section=members", label: "Review availability" };
+  return { path: withOrder("/yukti-ai", alert.orderId ?? ""), label: "Review problem" };
+}
+
 export function AlertCards({ groups }: { groups: AlertGroup[] }) {
   if (!groups.length) return <Card className="attention-card severity-safe"><StatusIndicator tone="safe">No active alerts</StatusIndicator><p>No issues need your attention right now.</p></Card>;
   return <div className="attention-list">
     {groups.map(({ key, items }) => {
       const alert = items[0];
       const { tone, label } = alertSeverity(alert);
-      const title = alert.title.toLowerCase();
-      const progress = /production|handover|quality/.test(title);
-      const availability = /availability changed|capacity/.test(title);
-      const path = progress ? withOrder("/work", alert.orderId ?? "")
-        : availability && isLive ? "/setup?section=members" : withOrder("/yukti-ai", alert.orderId ?? "");
+      const action = alertAction(alert);
       return <Card key={key} className={`attention-card severity-${tone}`}>
         <StatusIndicator tone={tone}>{label}</StatusIndicator>
         <h3>{displayOrderReference(alert.title)}</h3>
@@ -57,7 +60,7 @@ export function AlertCards({ groups }: { groups: AlertGroup[] }) {
           <p>{displayOrderReference(item.detail)}</p>
           {item.lastConfirmed && <p className="muted">Last confirmed {dateLabel(item.lastConfirmed)}</p>}
         </li>)}</ul>
-        <Link className="button button--outline" to={path}>{progress ? "Update progress" : availability ? "Review availability" : "Review problem"}</Link>
+        <Link className="button button--outline" to={action.path}>{action.label}</Link>
       </Card>;
     })}
   </div>;
@@ -78,10 +81,6 @@ export function NotificationBell({ groups, loaded, error, seen, onRead }: Notifi
   const trigger = useRef<HTMLButtonElement>(null);
   const latest = groups.slice(0, 4);
   const unread = groups.filter((group) => !seen.has(group.version)).length;
-
-  useEffect(() => {
-    if (open) onRead(groups.slice(0, 4).map((group) => group.version));
-  }, [groups, onRead, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -111,16 +110,21 @@ export function NotificationBell({ groups, loaded, error, seen, onRead }: Notifi
       {unread > 0 && <span className="notification-count" aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
     </button>
     <section id="notification-panel" aria-label="Recent notifications" className="notification-panel" hidden={!open}>
-      <h2>Recent notifications</h2>
+      <div className="notification-panel-heading"><div><h2>Notifications</h2><p className="muted" role="status">{unread} unread</p></div>
+        <button className="button button--outline" type="button" disabled={!unread}
+          onClick={() => onRead(groups.map(group => group.version))}>Mark all as read</button>
+      </div>
       {error ? <State kind="error">{error}</State> : !loaded ? <State kind="loading">Loading notifications…</State> :
-        latest.length ? <ul className="notification-list">{latest.map(({ key, items }) => {
+        latest.length ? <ul className="notification-list">{latest.map(({ key, version, items }) => {
           const alert = items[0];
           const { tone, label } = alertSeverity(alert);
           return <li className={`severity-${tone}`} key={key}>
-            <StatusIndicator tone={tone}>{label}</StatusIndicator>
-            <div className="notification-title"><strong>{displayOrderReference(alert.title)}</strong></div>
-            {alert.orderId && <p>{displayOrderReference(alert.orderId)}</p>}
-            <p>{displayOrderReference(alert.detail)}</p>
+            <Link className="notification-item-link" to={alertAction(alert).path} onClick={() => { onRead([version]); setOpen(false); }}>
+              <StatusIndicator tone={tone}>{label}</StatusIndicator>
+              <strong>{displayOrderReference(alert.title)}</strong>
+              <p>{displayOrderReference(alert.detail)}</p>
+              {alert.lastConfirmed && <p className="muted">Last confirmed <time dateTime={alert.lastConfirmed}>{dateLabel(alert.lastConfirmed)}</time></p>}
+            </Link>
           </li>;
         })}</ul> : <p className="muted">No recent notifications.</p>}
       <Link className="button button--outline" to="/notifications" onClick={() => setOpen(false)}>View All Notifications</Link>
