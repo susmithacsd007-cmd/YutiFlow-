@@ -1,3 +1,4 @@
+import { useLanguage } from "./Language";
 import { StatusIndicator } from "./StatusIndicator";
 import { displayOrderReference } from "../api/orderContext";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -81,12 +82,24 @@ function BatchForm({ entry, saved }: { entry: Entry; saved: () => void }) {
 export default function ProductionPanel({ data, error, sample, onRefresh }: {
   data?: Entry[]; error?: string; sample: boolean; onRefresh: () => void;
 }) {
+  const { t } = useLanguage();
   const [params] = useSearchParams();
   const { hash, key } = useLocation();
   const [openAllocation, setOpenAllocation] = useState<number>();
   const [notice, setNotice] = useState("");
   const order = params.get("order");
-  const relevant = order && data?.some((entry) => entry.orderId === order) ? data.filter((entry) => entry.orderId === order) : data;
+  const pendingOnly = params.get("view") === "handovers";
+  const relevant = data?.filter(entry => {
+    if (order && entry.orderId !== order) return false;
+    if (!pendingOnly) return true;
+    const reversed = new Set(entry.history.map(update => update.reversesId));
+    const batches = new Map<string, number>();
+    for (const update of entry.history) {
+      if (reversed.has(update.id) || !["report", "receive"].includes(update.stage)) continue;
+      batches.set(update.batch, (batches.get(update.batch) ?? 0) + (update.stage === "report" ? update.quantity : -update.quantity));
+    }
+    return [...batches.values()].some(balance => balance > 0);
+  });
   const requestedId = /^#production-assignment-(\d+)$/.exec(hash)?.[1];
   const canOpen = Boolean(!error && relevant?.some(entry => String(entry.id) === requestedId));
   useEffect(() => {
@@ -96,11 +109,14 @@ export default function ProductionPanel({ data, error, sample, onRefresh }: {
     document.getElementById(`production-assignment-${requestedId}`)?.focus();
   }, [hash, key, requestedId, canOpen]);
   return <Card className="ai-form">
-    <div className="spread"><h2>Production and handover</h2>{!sample && <Link className="inline-link" to="/setup?section=members">Update availability</Link>}</div>
+    <div className="spread"><h2>{t(pendingOnly ? "Pending handovers" : "Production and handover")}</h2>
+      {pendingOnly && <Link className="inline-link" to="/work#production-handover">Show all production</Link>}
+      {!sample && <Link className="inline-link" to="/setup?section=members&view=availability">Update availability</Link>}</div>
     {notice && <p role="status" className="confirmation-notice ai-form">{notice}</p>}
     {error ? <LoadError message={error} onRetry={onRefresh} /> : !sample && !data ? <State kind="loading">Loading production…</State> :
-      !relevant?.length ? <EmptyState icon={PackageCheck} title="Track production and handovers"
-        description="After work is assigned, record completed quantities and what members hand over here." /> :
+      !relevant?.length ? <EmptyState icon={PackageCheck} title={pendingOnly && data ? "No pending handovers" : "Track production and handovers"}
+        description={pendingOnly && !data ? "Saved handover records are unavailable in this workspace."
+          : "After work is assigned, record completed quantities and what members hand over here."} /> :
       <ul className="split-list">{relevant.map((entry) => <li key={entry.id} id={`production-assignment-${entry.id}`} tabIndex={-1}>
         <div className="spread"><strong>{entry.member}{entry.product ? ` · ${entry.product}` : ""}{entry.task ? ` · ${entry.task}` : ""}</strong><Link className="inline-link" to={`/orders/${entry.orderId}`}>{displayOrderReference(entry.orderId)}</Link></div>
         <dl className="quote-values production-counts">

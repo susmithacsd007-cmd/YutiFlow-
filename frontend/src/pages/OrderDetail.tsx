@@ -1,12 +1,13 @@
 import { StatusIndicator } from "../components/StatusIndicator";
 import { useCallback, useRef, useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useOutletContext, useParams } from "react-router-dom";
+import type { WorkspaceContext } from "../components/Layout";
 import FulfilmentPanel from "../components/FulfilmentPanel";
 import { displayOrderReference, withOrder } from "../api/orderContext";
 import { isLive, retryKey } from "../api/client";
 import { ordersApi, postgresOrderMode } from "../api/orders";
 import { useQuery } from "../api/useQuery";
-import { dateLabel, money, orderLabel, OrderDeadlineStatus, OrderStatus } from "../components/orderDisplay";
+import { dateLabel, money, orderLabel, OrderDeadlineStatus, OrderOperationalStatus, OrderRisk } from "../components/orderDisplay";
 import { Button, Card, State } from "../components/ui";
 import type { Evaluation, Order, Variant } from "../types/orders";
 
@@ -38,6 +39,7 @@ function Quote({ result, order }: { result: Evaluation; order: Order }) {
 
 function OrderDetail({ initial, catalog }: { initial: Order; catalog: Variant[] }) {
   const { data: postgres } = useQuery(postgresOrderMode);
+  const { dashboard } = useOutletContext<WorkspaceContext>();
   const requestKey = useRef(retryKey());
   const [order, setOrder] = useState(initial);
   const [result, setResult] = useState<Evaluation>();
@@ -84,7 +86,7 @@ function OrderDetail({ initial, catalog }: { initial: Order; catalog: Variant[] 
     <Link className="inline-link back-link" to="/orders">← Orders</Link>
     <div className="order-heading">
       <div><h1>{displayOrderReference(order.id)}</h1><p className="muted">{order.customer} · Due {dateLabel(order.deadline)}</p></div>
-      <div className="actions"><OrderStatus status={order.status} /><OrderDeadlineStatus order={order} /></div>
+      <div className="actions"><OrderOperationalStatus order={order} /><OrderDeadlineStatus order={order} /></div>
     </div>
     {postgres && ["draft", "checked"].includes(order.status) &&
       <Link className="button button--outline" to={`/orders/${encodeURIComponent(order.id)}/edit`}>Edit draft</Link>}
@@ -93,6 +95,7 @@ function OrderDetail({ initial, catalog }: { initial: Order; catalog: Variant[] 
       <Link className="button button--outline" to={withOrder("/yukti-ai", order.id)}>Review a problem</Link>
       <Link className="button button--outline" to={withOrder("/earnings", order.id)}>Check earnings</Link>
     </nav>}
+    <OrderRisk order={order} alerts={dashboard.data?.alerts ?? []} />
     {notice && <p className="confirmation-notice" role="status">{notice}</p>}
     <Card>
       <h2>Order items</h2>
@@ -100,7 +103,8 @@ function OrderDetail({ initial, catalog }: { initial: Order; catalog: Variant[] 
         {order.items.map((item, index) => <li key={index}>
           <strong>{orderLabel(item, catalog)}</strong>
           <p>{item.quantity} {item.unit} · ₹{item.offeredPrice} per {item.unit}</p>
-          {order.status === "confirmed" && <p className="muted">{index === 0 ? order.accepted : 0} accepted</p>}
+          {order.items.length === 1 && ["confirmed", "in_production", "ready", "delivered", "closed"].includes(order.status) &&
+            <p className="muted">{order.accepted} accepted</p>}
         </li>)}
       </ul>
       {order.priceOverride && <p className="muted">Below-floor reason: {order.priceOverride}</p>}

@@ -1,3 +1,4 @@
+import { useLanguage } from "../components/Language";
 import { Banknote, CircleCheck, ClipboardList, Clock3, UsersRound, Wallet } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { displayOrderReference, validOrderContext } from "../api/orderContext";
@@ -42,6 +43,7 @@ function Write({ path, label, payload, saved, children }: {
 }
 
 function StatementView({ data, saved }: { data: Earnings; saved: () => void }) {
+  const { t } = useLanguage();
   const [member, setMember] = useState("");
   const current = data.revisions[0];
   const statement = data.statements.find((row) => String(row.memberId) === member);
@@ -49,7 +51,7 @@ function StatementView({ data, saved }: { data: Earnings; saved: () => void }) {
   const reviews = current?.reviews.filter((row) => String(row.memberId) === member) ?? [];
   const payments = data.payments.filter((row) => String(row.memberId) === member);
   return <Card>
-    <h2>Individual member earnings</h2>
+    <h2>{t("Individual member earnings")}</h2>
     <p className="muted">Open one statement with the member. Reviews are recorded by the coordinator on their behalf.</p>
     <div className="field ai-form"><label htmlFor="earnings-member">Member statement</label>
       <select id="earnings-member" value={member} onChange={(event) => setMember(event.target.value)}>
@@ -137,17 +139,18 @@ function EarningsMetrics({ data, confirmedEmpty = false }: { data?: Earnings; co
 function EarningsPlaceholder({ title, description, confirmedEmpty, sample, state }: {
   title?: string; description?: string; confirmedEmpty?: boolean; sample?: boolean; state?: ReactNode;
 }) {
+  const { t } = useLanguage();
   return <>
     <EarningsMetrics confirmedEmpty={confirmedEmpty} />
     <div className="feature-sections">
       {state && <Card>{state}</Card>}
-      <Card><h2>Individual member earnings</h2>
+      <Card><h2>{t("Individual member earnings")}</h2>
         {title && description ? <EmptyState icon={UsersRound} title={title} description={description}>
-          <Link className="button button--outline" to="/work">View work progress</Link>
+          <Link className="button button--outline" to="/work">{t("View work progress")}</Link>
         </EmptyState> : <p className="muted feature-note">Member statements are shown here when records are available.</p>}
-        {sample && <p className="muted feature-note">Saved earnings totals are unavailable in this workspace.</p>}
+        {sample && <p className="muted feature-note">{t("Saved earnings totals are unavailable in this workspace.")}</p>}
       </Card>
-      <Card><h2>Settlement history</h2>
+      <Card><h2>{t("Settlement history")}</h2>
         <EmptyState icon={ClipboardList} title="Review group settlements"
           description="Find member reviews, approval records and settlement revisions here." />
       </Card>
@@ -161,6 +164,7 @@ const emptyEarnings = {
 };
 
 function OrderEarnings({ order }: { order: string }) {
+  const { t } = useLanguage();
   const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState("");
   const load = useCallback(() => { void revision; return earningsApi.load(order); }, [order, revision]);
@@ -214,7 +218,7 @@ function OrderEarnings({ order }: { order: string }) {
           </div>
           <label className="check-field"><input type="checkbox" name="confirmed" required />The group explicitly approved this revision.</label>
         </Write>}
-      <h3 className="ai-form">Settlement history</h3>
+      <h3 className="ai-form">{t("Settlement history")}</h3>
       {!data.revisions.length && <p className="muted">No settlement revisions recorded.</p>}
       <ul className="split-list">{data.revisions.map((row) => <li key={row.id}>
         <strong>Revision {row.revision}</strong><p>{row.approvedAt ? `Approved ${dateLabel(row.approvedAt)} by coordinator #${row.approvedBy}` : "Draft"}</p>
@@ -247,8 +251,9 @@ function LiveEarnings() {
 }
 
 export default function EarningsPage() {
+  const { t } = useLanguage();
   return <>
-    <PageHeading title="Earnings" description="Review member earnings, group approval and payments by order." />
+    <PageHeading title={t("Earnings")} description="Review member earnings, group approval and payments by order." />
     {isLive ? <LiveEarnings /> : <EarningsPlaceholder {...emptyEarnings} sample />}
   </>;
 }

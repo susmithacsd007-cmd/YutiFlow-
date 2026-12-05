@@ -1,4 +1,6 @@
+import { shgDateTimeToIso as dateTime } from "../api/dates";
 import { StatusIndicator } from "../components/StatusIndicator";
+import { useLanguage } from "../components/Language";
 import { useCallback, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ApiError, isLive, request, retryKey } from "../api/client";
@@ -11,7 +13,6 @@ type Saved = () => void;
 const value = (data: FormData, key: string) => String(data.get(key) ?? "").trim();
 const number = (data: FormData, key: string) => Number(value(data, key));
 const csv = (text: string) => text.split(",").map((item) => item.trim()).filter(Boolean);
-const dateTime = (text: string) => new Date(text).toISOString();
 const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 function Select({ label, name, children, initial }: { label: string; name: string; children: ReactNode; initial?: string }) {
@@ -79,7 +80,7 @@ function MemberSetup({ data, saved }: { data: SetupData; saved: Saved }) {
           <MemberForm member={member} saved={saved} />
           <WriteForm action={`members/${member.id}/default-schedule`} label="Save default schedule" saved={saved}
             payload={(form) => ({ days: form.getAll("days").map(Number), startsAt: value(form, "start"), endsAt: value(form, "end") })}>
-            <fieldset className="item-fields"><legend>Default schedule (local time)</legend>
+            <fieldset className="item-fields"><legend>Default schedule (IST)</legend>
               <div className="actions">{weekdays.map((day, index) => <label key={day} className="actions">
                 <input type="checkbox" name="days" value={index} defaultChecked={member.schedule?.days.includes(index)} />{day}
               </label>)}</div>
@@ -91,7 +92,7 @@ function MemberSetup({ data, saved }: { data: SetupData; saved: Saved }) {
           <WriteForm action={`members/${member.id}/availability`} label="Record capacity window" saved={saved}
             payload={(form) => ({ startsAt: dateTime(value(form, "start")), endsAt: dateTime(value(form, "end")), hours: number(form, "hours"), status: value(form, "status"), source: value(form, "source") })}>
             <fieldset className="item-fields"><legend>Dated capacity</legend><div className="form-grid">
-              <Field label="Window start" type="datetime-local" name="start" required /><Field label="Window end" type="datetime-local" name="end" required />
+              <Field label="Window start (IST)" type="datetime-local" name="start" required /><Field label="Window end (IST)" type="datetime-local" name="end" required />
               <Field label="Available work hours" type="number" name="hours" min="0.01" max="24" step="0.01" required />
               <Select label="Capacity status" name="status" initial="proposed"><option value="proposed">Estimated</option><option value="confirmed">Confirmed</option></Select>
               <Field label="Confirmation or estimate source" name="source" required maxLength={120} />
@@ -206,7 +207,7 @@ function MaterialSetup({ data, saved }: { data: SetupData; saved: Saved }) {
       <ul className="split-list">{data.materials.map((material) => {
         const available = Math.max(0, Number(material.physical) - Number(material.reserved));
         return <li key={material.id}><div className="spread"><strong>{material.name}</strong>
-          <StatusIndicator tone={available ? "safe" : "warning"}>{available ? `${available} ${material.unit} available` : "No stock available"}</StatusIndicator>
+          <StatusIndicator tone={available ? "safe" : "warning"}>{available ? `${available} ${material.unit} free now` : "No free stock"}</StatusIndicator>
         </div>
           <p>{material.physical} {material.unit} on hand · {material.reserved} reserved for orders</p>
           <p className="muted">{material.incoming} {material.unit} expected{material.eta ? ` · ${dateLabel(material.eta)}` : ""}</p>
@@ -315,32 +316,48 @@ function ProductSetup({ data, saved }: { data: SetupData; saved: Saved }) {
 }
 
 function LiveSetup() {
+  const { t } = useLanguage();
   const [params, setParams] = useSearchParams();
   const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState("");
   const load = useCallback(() => { void revision; return setupApi.load(); }, [revision]);
   const { data, error } = useQuery(load, true);
   const section = params.get("section") ?? (!data?.members.some((member) => member.active) ? "members" : !data.materials.length ? "materials" : "products");
+  const availabilityView = section === "members" && params.get("view") === "availability";
+  const activeMembers = data?.members.filter(member => member.active) ?? [];
+  const now = Date.now();
+  const awaiting = activeMembers.filter(member => !member.windows.some(window =>
+    window.status === "confirmed" && Date.parse(window.endsAt) >= now));
   function saved() {
-    setParams({ section }, { replace: true });
+    setParams(availabilityView ? { section, view: "availability" } : { section }, { replace: true });
     setNotice("Saved.");
     setRevision((last) => last + 1);
   }
   return <>
-    <PageHeading title={section === "members" ? "Members" : section === "materials" ? "Materials and inventory" : "Products and pay"}
+    <PageHeading title={t(section === "members" ? "Members" : section === "materials" ? "Materials and inventory" : "Products and pay")}
       description={section === "members" ? "Add members and update when they can work."
         : section === "materials" ? "Check stock, expected deliveries and materials issued to members."
         : "Manage products, production methods and agreed rates."} />
     <nav aria-label="Setup sections" className="actions setup-sections">
       {[["members", "Members"], ["products", "Products and pay"], ["materials", "Materials"]].map(([key, label]) =>
         <Button key={key} aria-pressed={section === key} className={section === key ? "" : "button--outline"}
-          onClick={() => { setParams({ section: key }); setNotice(""); }}>{label}</Button>)}
+          onClick={() => { setParams({ section: key }); setNotice(""); }}>{t(label)}</Button>)}
       <Link className="inline-link" to="/">Back to Home</Link>
+      {section === "members" && <Link className="inline-link" to={availabilityView ? "/setup?section=members" : "/setup?section=members&view=availability"}>
+        {availabilityView ? "Show all members" : "Review availability"}
+      </Link>}
     </nav>
     {notice && <p className="confirmation-notice ai-form" role="status">{notice}</p>}
     <div className="ai-form">
       {error ? <State kind="error">{error}</State> : !data ? <State kind="loading">Loading saved SHG setup…</State> :
-        section === "members" ? <MemberSetup data={data} saved={saved} /> :
+        section === "members" ? <>
+          {availabilityView && <Card><h2>Member availability</h2>
+            <p>{activeMembers.length - awaiting.length} of {activeMembers.length} have confirmed availability.</p>
+            <p>{awaiting.length} awaiting confirmation.</p>
+          </Card>}
+          {availabilityView && !awaiting.length ? <p className="muted">No members awaiting confirmation.</p> :
+            <MemberSetup data={availabilityView ? { ...data, members: awaiting } : data} saved={saved} />}
+        </> :
         section === "materials" ? <MaterialSetup data={data} saved={saved} /> : <ProductSetup data={data} saved={saved} />}
     </div>
   </>;

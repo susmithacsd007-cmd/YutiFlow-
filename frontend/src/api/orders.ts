@@ -1,3 +1,4 @@
+import { dateLabel } from "./dates";
 import { ApiError, isLive, request } from "./client";
 import { demoOrders, materials, variants } from "../mocks/orders";
 import type { DraftInput, Evaluation, Order, OrderItemInput, OrdersApi } from "../types/orders";
@@ -110,13 +111,20 @@ const mockOrdersApi: OrdersApi = {
   async dashboard() {
     const orders = read();
     const activeOrders = orders.filter((order) => order.status === "confirmed");
+    const fabricOrder = activeOrders.find(order => order.id === "YF-101");
+    const fabric = materials.find(material => material.id === "fabric");
+    const remaining = fabricOrder?.items.length === 1 ? Math.max(0, fabricOrder.items[0].quantity - fabricOrder.accepted) : 0;
     return {
       activeOrders, registeredMembers: 15, confirmedMembers: 11,
       pendingHandovers: activeOrders.reduce((total, order) => total + (order.pendingHandovers ?? 0), 0),
       materials: availability(orders).stock,
       alerts: [
-        { title: "Fabric ETA changed", detail: "The synthetic supplier moved the delivery to 10 Dec. Check the date before scheduling work that depends on this stock.", lastConfirmed: "2026-12-02" },
-        { title: "Production progress needs an update", detail: "180 tote bags were last marked accepted. Ask the coordinator for a fresh count before planning a dispatch.", lastConfirmed: "2026-12-01" },
+        ...(fabricOrder && fabric?.eta && remaining > 0 ? [{ title: "Fabric ETA changed",
+          detail: `Fabric is expected on ${dateLabel(fabric.eta)}, close to the ${dateLabel(fabricOrder.deadline)} delivery deadline. ${remaining} units still need acceptance. Check whether the order depends on this delivery.`,
+          lastConfirmed: "2026-12-02", orderId: fabricOrder.id, category: "Potential risk",
+          message: { code: "fabric_delivery_window" as const, arrival: fabric.eta, deadline: fabricOrder.deadline, remaining } }] : []),
+        { title: "Production progress needs an update", detail: "180 tote bags were last marked accepted. Please confirm today's production count before planning dispatch.", lastConfirmed: "2026-12-01",
+          message: { code: "confirm_production_count" } },
       ],
     };
   },

@@ -1,3 +1,5 @@
+import { shgDateTimeToIso, toShgDateTimeInput } from "../api/dates";
+import { useLanguage } from "../components/Language";
 import { ClipboardCheck, ClipboardList, Clock3, Columns3, List, ListChecks } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -30,11 +32,6 @@ const loadWork = async () => {
   return { orders, windows, members, allocations };
 };
 
-function localDateTime(iso: string) {
-  const date = new Date(iso);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
-
 function Review({ order, windows, members, reload }: { order: Order; windows: Window[]; members: Member[]; reload: () => void }) {
   const loadTasks = useCallback(() => request<Task[]>(`/orders/${encodeURIComponent(order.id)}/tasks`), [order.id]);
   const { data: tasks, error: taskError } = useQuery(loadTasks);
@@ -58,8 +55,8 @@ function Review({ order, windows, members, reload }: { order: Order; windows: Wi
     try {
       const input = {
         orderId: order.id, revision: order.revision, availabilityId: Number(slotId), taskId: Number(taskId),
-        quantity: Number(quantity), startsAt: new Date(start).toISOString(), endsAt: new Date(end).toISOString(), agreement,
-        handoverDueAt: handover ? new Date(handover).toISOString() : null,
+        quantity: Number(quantity), startsAt: shgDateTimeToIso(start), endsAt: shgDateTimeToIso(end), agreement,
+        handoverDueAt: handover ? shgDateTimeToIso(handover) : null,
       };
       await request("/work/allocations", input, key.current(input));
       reload();
@@ -85,7 +82,7 @@ function Review({ order, windows, members, reload }: { order: Order; windows: Wi
           <select id="allocation-slot" required value={slotId} onChange={(event) => {
             setSlotId(event.target.value);
             const selected = windows.find((entry) => String(entry.id) === event.target.value);
-            setStart(selected ? localDateTime(selected.startsAt) : "");
+            setStart(selected ? toShgDateTimeInput(selected.startsAt) : "");
             setEnd("");
           }}>
             <option value="">Select a window</option>
@@ -94,9 +91,9 @@ function Review({ order, windows, members, reload }: { order: Order; windows: Wi
             </option>)}
           </select></div>
         <Field label="Quantity" type="number" min="1" step="1" required value={quantity} onChange={(event) => setQuantity(event.target.value)} />
-        <Field label="Start (local time)" type="datetime-local" required value={start} min={slot && localDateTime(slot.startsAt)} max={slot && localDateTime(slot.endsAt)} onChange={(event) => setStart(event.target.value)} />
-        <Field label="End (local time)" type="datetime-local" required value={end} min={start} max={slot && localDateTime(slot.endsAt)} onChange={(event) => setEnd(event.target.value)} />
-        <Field label="Handover deadline (optional, local time)" type="datetime-local" value={handover} min={end} onChange={(event) => setHandover(event.target.value)} />
+        <Field label="Start (IST)" type="datetime-local" required value={start} min={slot && toShgDateTimeInput(slot.startsAt)} max={slot && toShgDateTimeInput(slot.endsAt)} onChange={(event) => setStart(event.target.value)} />
+        <Field label="End (IST)" type="datetime-local" required value={end} min={start} max={slot && toShgDateTimeInput(slot.endsAt)} onChange={(event) => setEnd(event.target.value)} />
+        <Field label="Handover deadline (optional, IST)" type="datetime-local" value={handover} min={end} onChange={(event) => setHandover(event.target.value)} />
         <Field label="Member agreement" required maxLength={500} value={agreement} onChange={(event) => setAgreement(event.target.value)} />
       </div>
       {task && <p className="muted">Published rate ₹{task.payRate} per {task.payMethod === "unit" ? "unit" : "hour"}. {quantity && `Estimated effort ${task.setupHours + task.hoursPerUnit * Number(quantity)} h.`}</p>}
@@ -108,6 +105,7 @@ function Review({ order, windows, members, reload }: { order: Order; windows: Wi
 
 
 export default function Work() {
+  const { t } = useLanguage();
   const [refresh, setRefresh] = useState(0);
   const [productionRefresh, setProductionRefresh] = useState(0);
   const [params, setParams] = useSearchParams();
@@ -139,12 +137,12 @@ export default function Work() {
   const canAssign = eligible.length > 0 && !error;
 
   return <>
-    <PageHeading title="Work" description="Assign tasks, track handovers and inspect completed work.">
+    <PageHeading title={t("Work")} description="Assign tasks, track handovers and inspect completed work.">
       {canAssign ? <Button onClick={() => {
         setAssigning(true);
         if (!orderId && eligible.length === 1) setParams({ order: eligible[0].id });
         document.getElementById("work-allocation")?.scrollIntoView({ block: "nearest" });
-      }}>Assign work</Button> : <Link className="button button--outline" to="/orders">View orders</Link>}
+      }}>{t("Assign work")}</Button> : <Link className="button button--outline" to="/orders">{t("View orders")}</Link>}
     </PageHeading>
     <OverviewMetrics label="Work overview" items={[
       { label: "Total assigned tasks", value: assigned?.length, icon: ClipboardList },
@@ -156,10 +154,10 @@ export default function Work() {
       <div id="work-allocation">
         <Card>
           <div className="spread assignment-heading">
-            <h2>Work allocation</h2>
+            <h2>{t("Work allocation")}</h2>
             <div className="assignment-switch" role="group" aria-label="Assignment view">
-              <Button className="button--outline" aria-pressed={view === "list"} onClick={() => setView("list")}><List size={17} aria-hidden="true" /> List</Button>
-              <Button className="button--outline" aria-pressed={view === "board"} onClick={() => setView("board")}><Columns3 size={17} aria-hidden="true" /> Board</Button>
+              <Button className="button--outline" aria-pressed={view === "list"} onClick={() => setView("list")}><List size={17} aria-hidden="true" /> {t("List")}</Button>
+              <Button className="button--outline" aria-pressed={view === "board"} onClick={() => setView("board")}><Columns3 size={17} aria-hidden="true" /> {t("Board")}</Button>
             </div>
           </div>
           {notice && <p className="confirmation-notice" role="status">{notice}</p>}
@@ -167,8 +165,8 @@ export default function Work() {
             !data?.allocations.length ? <EmptyState icon={ClipboardList} title="No work assigned yet"
               description="Once an order is confirmed and work is allocated to members, their tasks and production progress will appear here.">
               {canAssign
-                ? <Button className="button--outline" onClick={() => setAssigning(true)}>Assign work</Button>
-                : <Link className="button button--outline" to="/orders">View orders</Link>}
+                ? <Button className="button--outline" onClick={() => setAssigning(true)}>{t("Assign work")}</Button>
+                : <Link className="button button--outline" to="/orders">{t("View orders")}</Link>}
             </EmptyState> : null}
           {!error && data && view === "board" && <AssignmentBoard assignments={data.allocations}
             progress={production.error ? [] : production.data ?? []}
@@ -179,7 +177,7 @@ export default function Work() {
               <p>{entry.quantity} units · {entry.hours} h · {entry.status}</p>
               <p className="muted">{dateTimeLabel(entry.startsAt)} – {dateTimeLabel(entry.endsAt)}</p>
             </li>)}</ul>}
-          {!isLive && <p className="muted feature-note">This workspace shows the steps for assigning work. Saved work totals are unavailable here.</p>}
+          {!isLive && <p className="muted feature-note">{t("This workspace shows the steps for assigning work. Saved work totals are unavailable here.")}</p>}
           {canAssign && (assigning || order) && data && <div className="allocation-editor">
             <h3>Assign a task</h3>
             <div className="field"><label htmlFor="allocation-order">Confirmed order</label>
@@ -197,7 +195,7 @@ export default function Work() {
         <ProductionPanel data={production.data} error={production.error} sample={!isLive} onRefresh={retryProduction} />
       </div>
       <Card>
-        <h2>Quality inspection</h2>
+        <h2>{t("Quality inspection")}</h2>
         {production.error ? <p className="muted">Inspection records are unavailable. Retry the production section above.</p>
           : isLive && !production.data ? <State kind="loading">Loading inspection counts…</State>
           : inspections ? <EmptyState icon={ClipboardCheck} title={`${inspections} ${inspections === 1 ? "unit" : "units"} awaiting inspection`}

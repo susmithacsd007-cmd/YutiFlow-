@@ -4,6 +4,7 @@ import { getOrderIntakeAdapter } from "../api/orderIntake";
 import type { IntakeProposal } from "../types/orderIntake";
 import type { Variant } from "../types/orders";
 import { Button, Card, State } from "./ui";
+import { useLanguage } from "./Language";
 import { useDictation } from "./useDictation";
 
 const entries = [
@@ -43,6 +44,7 @@ export function validateProposal(proposal: IntakeProposal, catalog: Variant[]): 
 export default function OrderIntake({ catalog, singleItem, onApply, onManual }: {
   catalog: Variant[]; singleItem: boolean; onApply: (proposal: IntakeProposal) => string | undefined; onManual: () => void;
 }) {
+  const { language, t } = useLanguage();
   const adapter = getOrderIntakeAdapter();
   const [mode, setMode] = useState<typeof entries[number]["mode"]>("manual");
   const [email, setEmail] = useState("");
@@ -51,7 +53,7 @@ export default function OrderIntake({ catalog, singleItem, onApply, onManual }: 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const action = useRef<AbortController | null>(null);
-  const dictation = useDictation("en-IN", text => {
+  const dictation = useDictation(language + "-IN", text => {
     setTranscript(previous => [previous, text].filter(Boolean).join(" ").slice(0, maxSourceLength));
     setProposal(undefined);
   });
@@ -89,7 +91,7 @@ export default function OrderIntake({ catalog, singleItem, onApply, onManual }: 
           if (dictation.listening) dictation.toggle();
           action.current?.abort(); action.current = null;
           setBusy(false); setMode(option); setProposal(undefined); setError(""); setNotice("");
-        }}><Icon size={19} aria-hidden="true" />{label}</Button>)}
+        }}><Icon size={19} aria-hidden="true" />{t(label)}</Button>)}
     </div>
     {mode !== "manual" && <div className="intake-content">
       {!adapter.connected && <p role="status"><strong>Automatic extraction is not connected yet.</strong> Use the form below to enter the order.</p>}

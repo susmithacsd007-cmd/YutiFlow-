@@ -9,6 +9,7 @@ import { useQuery } from "../api/useQuery";
 import { Button, Chip, State } from "../components/ui";
 import RecoveryPanel from "../components/RecoveryPanel";
 import RecoveryCanvas from "../components/RecoveryCanvas";
+import { languages, useLanguage, type Language } from "../components/Language";
 import { useDictation } from "../components/useDictation";
 import type { DisruptionDraft, Extraction, RecoveryComparison, RecoveryOption } from "../types/disruptions";
 
@@ -31,9 +32,9 @@ export default function YuktiAI() {
   const [params, setParams] = useSearchParams();
   const [draft, setDraft] = useState<DisruptionDraft>({ ...blank, orderId: validOrderContext(params.get("order")) });
   const [mode, setMode] = useState<typeof modes[number] | "email">("text");
-  const [language, setLanguage] = useState<"en" | "hi">(() => localStorage.getItem("yukti.workspace.language") === "hi" ? "hi" : "en");
+  const { language, setLanguage, t } = useLanguage();
   const hi = language === "hi";
-  const tr = (english: string, hindi: string) => hi ? hindi : english;
+  const tr = (english: string, hindi: string) => hi ? hindi : t(english);
   const [text, setText] = useState("");
   const [recorded, setRecorded] = useState<{ id: string; options: RecoveryOption[] }>();
   const [busy, setBusy] = useState(false);
@@ -50,7 +51,7 @@ export default function YuktiAI() {
   const [questions, setQuestions] = useState<string[]>([]);
   const requestKey = useRef(retryKey());
   const results = useRef<HTMLDivElement>(null);
-  const voice = useDictation(hi ? "hi-IN" : "en-IN", (transcript) => setText((old) => [old, transcript].filter(Boolean).join(" ").slice(0, 1000)));
+  const voice = useDictation(language + "-IN", (transcript) => setText((old) => [old, transcript].filter(Boolean).join(" ").slice(0, 1000)));
   const modeCopy = {
     text: { label: tr("Text", "टेक्स्ट"), icon: SquarePen },
     voice: { label: tr("Voice", "आवाज़"), icon: Mic },
@@ -235,8 +236,8 @@ export default function YuktiAI() {
             {selectedOrder ? displayOrderReference(selectedOrder.id) + " · " : ""}{tr("Order and issue", "ऑर्डर और समस्या")}
           </Button>
           <select aria-label={tr("Language", "भाषा")} value={language} disabled={busy || voice.listening}
-            onChange={event => { const choice = event.target.value === "hi" ? "hi" : "en"; setLanguage(choice); localStorage.setItem("yukti.workspace.language", choice); }}>
-            <option value="en">English</option><option value="hi">हिन्दी</option>
+            onChange={event => setLanguage(event.target.value as Language)}>
+            {Object.entries(languages).map(([code, name]) => <option key={code} value={code} lang={code}>{name}</option>)}
           </select>
         </div>
         {mode === "voice" && <div className="workflow-voice">

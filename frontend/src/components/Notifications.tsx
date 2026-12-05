@@ -1,9 +1,12 @@
+import { useLanguage } from "./Language";
 import { Bell } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { isLive } from "../api/client";
 import { displayOrderReference, withOrder } from "../api/orderContext";
 import type { Dashboard } from "../types/orders";
+import { formatAlert } from "../locales/alerts";
+import { alertTone } from "../api/orderStatus";
 import { dateLabel } from "./orderDisplay";
 import { Card, State } from "./ui";
 import { StatusIndicator, type StatusTone } from "./StatusIndicator";
@@ -30,10 +33,11 @@ type AlertGroup = ReturnType<typeof groupAlerts>[number];
 
 export function alertSeverity(alert: Alert): { tone: StatusTone; label: string } {
   const category = alert.category?.trim().toLowerCase() ?? "";
+  const tone = alertTone(category);
   if (/^(resolved|closed)\b/.test(category)) return { tone: "safe", label: "Resolved" };
   if (/^(safe|normal|on track)\b/.test(category)) return { tone: "safe", label: "On track" };
-  if (category === "confirmed operational risk" || /^critical\b/.test(category)) return { tone: "critical", label: "Critical" };
-  if (/^(pending|unknown|information needs confirmation|unverified)\b/.test(category)) return { tone: "pending", label: "Needs confirmation" };
+  if (tone === "critical") return { tone, label: "Critical" };
+  if (tone === "pending") return { tone, label: "Needs confirmation" };
   return { tone: "warning", label: "Warning" };
 }
 
@@ -45,6 +49,7 @@ function alertAction(alert: Alert) {
 }
 
 export function AlertCards({ groups }: { groups: AlertGroup[] }) {
+  const { t, language } = useLanguage();
   if (!groups.length) return <Card className="attention-card severity-safe"><StatusIndicator tone="safe">No active alerts</StatusIndicator><p>No issues need your attention right now.</p></Card>;
   return <div className="attention-list">
     {groups.map(({ key, items }) => {
@@ -53,12 +58,12 @@ export function AlertCards({ groups }: { groups: AlertGroup[] }) {
       const action = alertAction(alert);
       return <Card key={key} className={`attention-card severity-${tone}`}>
         <StatusIndicator tone={tone}>{label}</StatusIndicator>
-        <h3>{displayOrderReference(alert.title)}</h3>
+        <h3>{displayOrderReference(t(alert.title))}</h3>
         {alert.category && <p className="muted">{alert.category}</p>}
         {alert.orderId && <Link className="inline-link" to={`/orders/${encodeURIComponent(alert.orderId)}`}>{displayOrderReference(alert.orderId)}</Link>}
         <ul>{items.map((item) => <li key={JSON.stringify([item.detail, item.lastConfirmed])}>
-          <p>{displayOrderReference(item.detail)}</p>
-          {item.lastConfirmed && <p className="muted">Last confirmed {dateLabel(item.lastConfirmed)}</p>}
+          <p>{formatAlert(language, item.detail, item.message)}</p>
+          {item.lastConfirmed && <p className="muted">Last confirmed {dateLabel(item.lastConfirmed, language + "-IN")}</p>}
         </li>)}</ul>
         <Link className="button button--outline" to={action.path}>{action.label}</Link>
       </Card>;
@@ -77,6 +82,7 @@ export function NotificationBell({ groups, loaded, error, seen, onRead }: Notifi
   onRead: (versions: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const { t, language } = useLanguage();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const latest = groups.slice(0, 4);
@@ -110,7 +116,7 @@ export function NotificationBell({ groups, loaded, error, seen, onRead }: Notifi
       {unread > 0 && <span className="notification-count" aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
     </button>
     <section id="notification-panel" aria-label="Recent notifications" className="notification-panel" hidden={!open}>
-      <div className="notification-panel-heading"><div><h2>Notifications</h2><p className="muted" role="status">{unread} unread</p></div>
+      <div className="notification-panel-heading"><div><h2>{t("Notifications")}</h2><p className="muted" role="status">{unread} unread</p></div>
         <button className="button button--outline" type="button" disabled={!unread}
           onClick={() => onRead(groups.map(group => group.version))}>Mark all as read</button>
       </div>
@@ -121,9 +127,9 @@ export function NotificationBell({ groups, loaded, error, seen, onRead }: Notifi
           return <li className={`severity-${tone}`} key={key}>
             <Link className="notification-item-link" to={alertAction(alert).path} onClick={() => { onRead([version]); setOpen(false); }}>
               <StatusIndicator tone={tone}>{label}</StatusIndicator>
-              <strong>{displayOrderReference(alert.title)}</strong>
-              <p>{displayOrderReference(alert.detail)}</p>
-              {alert.lastConfirmed && <p className="muted">Last confirmed <time dateTime={alert.lastConfirmed}>{dateLabel(alert.lastConfirmed)}</time></p>}
+              <strong>{displayOrderReference(t(alert.title))}</strong>
+              <p>{formatAlert(language, alert.detail, alert.message)}</p>
+              {alert.lastConfirmed && <p className="muted">Last confirmed <time dateTime={alert.lastConfirmed}>{dateLabel(alert.lastConfirmed, language + "-IN")}</time></p>}
             </Link>
           </li>;
         })}</ul> : <p className="muted">No recent notifications.</p>}

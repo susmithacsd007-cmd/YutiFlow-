@@ -1,4 +1,6 @@
+import { dateTimeLabel as dateLabel, shgDateTimeToIso } from "../api/dates";
 import { StatusIndicator } from "./StatusIndicator";
+import { useLanguage, type Language } from "./Language";
 import { displayOrderReference } from "../api/orderContext";
 import { ArrowRight, CalendarClock, Volume2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -14,11 +16,12 @@ const titles: Record<string, string> = {
 };
 
 export default function RecoveryPanel({ orderId, disruptionId, language, onResult, onApproval }: {
-  orderId: string; disruptionId: string; language: "en" | "hi";
+  orderId: string; disruptionId: string; language: Language;
   onResult: (result?: RecoveryComparison) => void; onApproval: (approved: boolean) => void;
 }) {
+  const { t } = useLanguage();
   const hi = language === "hi";
-  const tr = (english: string, hindi: string) => hi ? hindi : english;
+  const tr = (english: string, hindi: string) => hi ? hindi : t(english);
   const [audioError, setAudioError] = useState("");
   useEffect(() => () => { window.speechSynthesis?.cancel(); }, [language]);
   const simulateKey = useRef(retryKey());
@@ -41,7 +44,7 @@ export default function RecoveryPanel({ orderId, disruptionId, language, onResul
     setError("");
     setDismissed(false);
     try {
-      const date = new Date(due).toISOString();
+      const date = shgDateTimeToIso(due);
       setResult(await recoveryApi.simulate(orderId, Number(disruptionId), date, simulateKey.current(date)));
       setAgreement("");
       setConfirmed(false);
@@ -73,7 +76,6 @@ export default function RecoveryPanel({ orderId, disruptionId, language, onResul
     }
   }
 
-  const dateLabel = (value: string) => new Date(value).toLocaleString(hi ? "hi-IN" : "en-IN");
   function readPlan() {
     if (!result || !window.speechSynthesis) return;
     setAudioError("");
@@ -83,7 +85,7 @@ export default function RecoveryPanel({ orderId, disruptionId, language, onResul
     const speech = new SpeechSynthesisUtterance(message);
     speech.lang = hi ? "hi-IN" : "en-IN";
     const voices = window.speechSynthesis.getVoices();
-    const voice = voices.find((item) => item.lang.toLowerCase().startsWith(language));
+    const voice = voices.find((item) => item.lang.toLowerCase().startsWith(speech.lang.split("-")[0]));
     if (voices.length && !voice) {
       setAudioError(tr("No matching browser voice. Read the summary below.", "इस भाषा की आवाज़ उपलब्ध नहीं है। नीचे सारांश पढ़ें।"));
       return;
@@ -98,7 +100,7 @@ export default function RecoveryPanel({ orderId, disruptionId, language, onResul
 
   return <div className="recovery-results-inner">
     {!approved && <form className="recovery-date-form" onSubmit={simulate}>
-      <Field ref={dateInput} label={tr("Proposed deadline (local time)", "प्रस्तावित समय सीमा (स्थानीय समय)")} type="datetime-local" required value={due}
+      <Field ref={dateInput} label={tr("Proposed deadline (IST)", "प्रस्तावित समय सीमा (स्थानीय समय)")} type="datetime-local" required value={due}
         onChange={(event) => { setDue(event.target.value); setResult(undefined); setAudioError(""); }} />
       <Button type="submit" disabled={busy}>{busy ? tr("Working…", "काम हो रहा है…") : tr("Compare recovery options", "रिकवरी विकल्पों की तुलना करें")}<ArrowRight size={16}/></Button>
     </form>}

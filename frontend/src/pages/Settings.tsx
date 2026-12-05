@@ -1,3 +1,4 @@
+import { LanguagePicker, useLanguage } from "../components/Language";
 import { Card, PageHeading } from "../components/ui";
 import { useTheme, type Theme } from "../components/Theme";
 
@@ -6,13 +7,15 @@ const choices: { value: Theme; label: string }[] = [
 ];
 
 export default function Settings() {
+  const { t } = useLanguage();
   const { preference, setPreference } = useTheme();
   return <>
-    <PageHeading title="Settings" description="Set how YuktiFlow appears on this device." />
-    <Card><h2>Appearance</h2>
+    <PageHeading title={t("Settings")} description="Set how YuktiFlow appears on this device." />
+    <Card><LanguagePicker /></Card>
+    <Card><h2>{t("Appearance")}</h2>
       <fieldset className="appearance-options" aria-label="Colour theme">
         {choices.map(({ value, label }) => <label key={value} className="check-field">
-          <input name="theme" type="radio" checked={preference === value} onChange={() => setPreference(value)} />{label}
+          <input name="theme" type="radio" checked={preference === value} onChange={() => setPreference(value)} />{t(label)}
         </label>)}
       </fieldset>
     </Card>

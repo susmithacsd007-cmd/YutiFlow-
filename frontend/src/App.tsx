@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { auth } from "./api/auth";
-import { validOrderContext, withOrder } from "./api/orderContext";
+import { validOrderContext } from "./api/orderContext";
 import { isLive } from "./api/client";
 import Setup from "./pages/Setup";
 import Register from "./pages/Register";
@@ -40,10 +40,12 @@ export default function App() {
   const location = useLocation();
   const navigate = useNavigate();
   const requestedPath: unknown = location.state?.from;
-  const candidatePath = typeof requestedPath === "string" ? requestedPath.split("?")[0] : "";
-  const intendedOrder = typeof requestedPath === "string" ? validOrderContext(new URLSearchParams(requestedPath.split("?")[1]).get("order")) : "";
-  const returnPath = protectedPaths.has(candidatePath) || /^\/orders\/(new|(?:YF|DEMO)-\d+)$/.test(candidatePath)
-    ? withOrder(candidatePath, intendedOrder) : "/";
+  const candidate = typeof requestedPath === "string" && /^\/(?![\/\\])/.test(requestedPath)
+    ? new URL(requestedPath, window.location.origin) : undefined;
+  if (candidate?.searchParams.has("order") && !validOrderContext(candidate.searchParams.get("order"))) candidate.searchParams.delete("order");
+  const returnPath = candidate && candidate.origin === window.location.origin &&
+    (protectedPaths.has(candidate.pathname) || /^\/orders\/(new|(?:YF|DEMO)-\d+(?:\/edit)?)$/.test(candidate.pathname))
+    ? candidate.pathname + candidate.search + candidate.hash : "/";
 
   function signIn(session: Coordinator) {
     setSessionNotice("");
@@ -63,7 +65,7 @@ export default function App() {
     <Route path="/login" element={coordinator ? <Navigate replace to={returnPath} /> : <Login onSignIn={signIn} sessionNotice={sessionNotice} />} />
     <Route element={coordinator
       ? <Layout coordinator={coordinator} signOut={signOut} />
-      : <Navigate replace to="/login" state={{ from: location.pathname + location.search }} />}>
+      : <Navigate replace to="/login" state={{ from: location.pathname + location.search + location.hash }} />}>
       <Route index element={<Home />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="/notifications" element={<Notifications />} />

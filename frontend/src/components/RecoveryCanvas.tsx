@@ -1,3 +1,4 @@
+import { dateLabel as date } from "../api/dates";
 import { StatusIndicator } from "./StatusIndicator";
 import { ArrowDown, Boxes, CalendarClock, ClipboardList, Maximize, Minus, Plus, Route, UsersRound, Workflow } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
@@ -32,7 +33,6 @@ export default function RecoveryCanvas({ report, order, source, saved, compariso
   const affected = options?.affectedOrders ?? investigation?.get_affected_orders;
   const stockWarning = resources?.materials.some(item => item.verifiedFree <= 0);
   const capacityWarning = resources && resources.confirmedUnassignedHours <= 0;
-  const date = (value: string) => new Date(value).toLocaleDateString();
   const next = <ArrowDown className="workflow-arrow" size={23} aria-hidden="true" />;
   const issue = report?.type === "material_delay" ? tr("Material delay", "सामग्री में देरी")
     : report?.type === "member_unavailable" ? tr("Member unavailable", "सदस्य अनुपलब्ध")

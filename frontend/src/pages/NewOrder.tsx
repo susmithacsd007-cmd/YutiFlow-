@@ -1,3 +1,4 @@
+import { useLanguage } from "../components/Language";
 import { Plus } from "lucide-react";
 import { useCallback, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -33,6 +34,7 @@ function DraftForm({ catalog, order, singleItem }: { catalog: Variant[]; order?:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const navigate = useNavigate();
+  const { t } = useLanguage();
 
   function update(key: number, values: Partial<DraftRow>) {
     setItems((rows) => rows.map((row) => row.key === key ? { ...row, ...values } : row));
@@ -82,14 +84,14 @@ function DraftForm({ catalog, order, singleItem }: { catalog: Variant[]; order?:
     onManual={() => form.current?.querySelector("input")?.focus()} />}
   <form ref={form} className="order-form" onSubmit={save} aria-busy={busy}>
     <Card>
-      <h2>Order details</h2>
+      <h2>{t("Order details")}</h2>
       <div className="form-grid">
-        <Field label="Customer" value={customer} onChange={(event) => setCustomer(event.target.value)} required maxLength={120} />
-        <Field label="Delivery deadline" type="date" min={isLive ? undefined : "2026-12-03"} value={deadline} onChange={(event) => setDeadline(event.target.value)} required />
+        <Field label={t("Customer")} value={customer} onChange={(event) => setCustomer(event.target.value)} required maxLength={120} />
+        <Field label={t("Delivery deadline")} type="date" min={isLive ? undefined : "2026-12-03"} value={deadline} onChange={(event) => setDeadline(event.target.value)} required />
       </div>
     </Card>
     <Card>
-      <div className="spread"><h2>Order items</h2>{!singleItem && <Button className="button--outline" onClick={() => {
+      <div className="spread"><h2>{t("Order items")}</h2>{!singleItem && <Button className="button--outline" onClick={() => {
         const key = nextKey.current++;
         setItems((rows) => [...rows, blankRow(key)]);
       }}><Plus size={17} aria-hidden="true" /> Add item</Button>}</div>
@@ -117,8 +119,8 @@ function DraftForm({ catalog, order, singleItem }: { catalog: Variant[]; order?:
                 {versions.map((version) => <option key={version.id} value={version.id}>{version.label}</option>)}
               </select>
             </details>
-            <Field label="Quantity" type="number" min="1" max="100000" step="1" value={item.quantity} onChange={(event) => update(item.key, { quantity: event.target.value })} required />
-            <Field label="Unit" value={unit ?? ""} placeholder="From the saved production method" readOnly />
+            <Field label={t("Quantity")} type="number" min="1" max="100000" step="1" value={item.quantity} onChange={(event) => update(item.key, { quantity: event.target.value })} required />
+            <Field label={t("Unit")} value={unit ?? ""} placeholder="From the saved production method" readOnly />
             <Field label="Offered unit price (₹)" inputMode="decimal" value={item.offeredPrice}
               onChange={(event) => update(item.key, { offeredPrice: event.target.value })} pattern="[0-9]{1,7}(\.[0-9]{1,2})?" required />
           </div>
@@ -130,13 +132,14 @@ function DraftForm({ catalog, order, singleItem }: { catalog: Variant[]; order?:
     </Card>
     {error && <State kind="error">{error}</State>}
     <div className="actions">
-      <Button type="submit" disabled={busy}>{busy ? "Saving draft…" : "Save draft"}</Button>
-      <Link className="button button--outline" to="/orders">Cancel</Link>
+      <Button type="submit" disabled={busy}>{busy ? "Saving draft…" : t("Save draft")}</Button>
+      <Link className="button button--outline" to="/orders">{t("Cancel")}</Link>
     </div>
   </form></div>;
 }
 
 export default function NewOrder() {
+  const { t } = useLanguage();
   const { orderId } = useParams();
   const load = useCallback(async () => {
     const [catalog, postgres, order] = await Promise.all([
@@ -147,7 +150,7 @@ export default function NewOrder() {
   const { data, error } = useQuery(load);
   return <>
     <Link className="inline-link back-link" to="/orders">← Orders</Link>
-    <PageHeading title={orderId ? "Edit draft" : "New order"} description="Save the draft, then check the price and delivery date." />
+    <PageHeading title={orderId ? "Edit draft" : t("New order")} description="Save the draft, then check the price and delivery date." />
     {error ? <State kind="error">{error}</State> : !data ? <State kind="loading">Loading manufacturing profiles…</State> :
       orderId && (!data.postgres || !data.order || !["draft", "checked"].includes(data.order.status))
         ? <State kind="empty">This order is unavailable for editing.</State>

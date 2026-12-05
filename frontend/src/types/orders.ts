@@ -73,7 +73,9 @@ export interface Dashboard {
   confirmedMembers: number;
   pendingHandovers: number | null;
   materials: MaterialAvailability[];
-  alerts: { title: string; detail: string; lastConfirmed: string | null; category?: string; orderId?: string }[];
+  alerts: { title: string; detail: string; lastConfirmed: string | null; category?: string; orderId?: string;
+    message?: { code: "fabric_delivery_window"; arrival: string; deadline: string; remaining: number }
+      | { code: "confirm_production_count" } }[];
 }
 
 export interface OrdersApi {
