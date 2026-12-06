@@ -111,7 +111,7 @@ export default function ProductionPanel({ data, error, sample, onRefresh }: {
   return <Card className="ai-form">
     <div className="spread"><h2>{t(pendingOnly ? "Pending handovers" : "Production and handover")}</h2>
       {pendingOnly && <Link className="inline-link" to="/work#production-handover">Show all production</Link>}
-      {!sample && <Link className="inline-link" to="/setup?section=members&view=availability">Update availability</Link>}</div>
+      {!sample && <Link className="inline-link" to="/members?view=availability">Update availability</Link>}</div>
     {notice && <p role="status" className="confirmation-notice ai-form">{notice}</p>}
     {error ? <LoadError message={error} onRetry={onRefresh} /> : !sample && !data ? <State kind="loading">Loading production…</State> :
       !relevant?.length ? <EmptyState icon={PackageCheck} title={pendingOnly && data ? "No pending handovers" : "Track production and handovers"}

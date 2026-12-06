@@ -1,5 +1,5 @@
-import { useLanguage } from "./Language";
-import { Boxes, ChartNoAxesColumnIncreasing, House, LogOut, Menu, Package, PanelLeftClose, PanelLeftOpen, Search, Settings2, Sparkles, UsersRound } from "lucide-react";
+import { LanguagePicker, useLanguage } from "./Language";
+import { Boxes, ChartNoAxesColumnIncreasing, ChevronDown, Globe2, House, LogOut, Package, Search, Settings2, Sparkles, UsersRound } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Coordinator } from "../types/auth";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
@@ -47,23 +47,19 @@ export interface WorkspaceContext extends Coordinator {
 export default function Layout({ coordinator, signOut }: { coordinator: Coordinator; signOut: () => void }) {
   const location = useLocation();
   const { t } = useLanguage();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const [collapsed, setCollapsed] = useState(false);
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
+  const more = useRef<HTMLDetailsElement>(null);
+  const languageMenu = useRef<HTMLDetailsElement>(null);
   const profile = useRef<HTMLDetailsElement>(null);
   const profileTrigger = useRef<HTMLElement>(null);
-  const activeSection = new URLSearchParams(location.search).get("section");
   useEffect(() => {
-    setMenuOpen(false);
+    if (more.current) more.current.open = false;
+    if (languageMenu.current) languageMenu.current.open = false;
     setSearchOpen(false);
     setSearch("");
     if (profile.current) profile.current.open = false;
   }, [location.key]);
-  useEffect(() => {
-    if (menuOpen) document.querySelector<HTMLAnchorElement>("#main-navigation a")?.focus();
-  }, [menuOpen]);
   // Refresh after navigation so alerts reflect changes made on other screens.
   const loadDashboard = useMemo(() => ordersApi.dashboard.bind(ordersApi), [location.key]);
   const dashboard = useQuery(loadDashboard, true);
@@ -91,50 +87,68 @@ export default function Layout({ coordinator, signOut }: { coordinator: Coordina
   const context = validOrderContext(location.pathname.split("/")[2]) || validOrderContext(new URLSearchParams(location.search).get("order"));
   const query = search.trim().toLowerCase();
   const sections = [...tabs.map(item => ({ label: item.label, path: item.to })),
-    ...(isLive ? management.map(item => ({ label: item.label, path: `/setup?section=${item.section}` })) : []),
+    ...management.map(item => ({ label: item.label, path: `/${item.section}` })),
     { label: "Settings", path: "/settings" }, { label: "Notifications", path: "/notifications" }];
   const matches = query ? [...sections,
     ...(dashboard.data?.activeOrders.map(order => ({
       label: `${displayOrderReference(order.id)} · ${order.customer}`, path: `/orders/${encodeURIComponent(order.id)}`,
     })) ?? [])].filter(item => item.label.toLowerCase().includes(query)).slice(0, 8) : [];
-  return <div className={`shell premium-shell${collapsed ? " premium-shell--collapsed" : ""}${menuOpen ? " premium-shell--menu-open" : ""}`}
-    onKeyDown={event => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (profile.current?.open) { profile.current.open = false; profileTrigger.current?.focus(); }
-      if (menuOpen) { setMenuOpen(false); menuButton.current?.focus(); }
-    }}>
+  const closeDisclosure = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape") return;
+    const open = event.target instanceof Element ? event.target.closest<HTMLDetailsElement>("details[open]") : null;
+    if (!open) return;
+    open.open = false;
+    open.querySelector("summary")?.focus();
+    event.stopPropagation();
+  };
+  return <div className="shell mono-shell" onKeyDown={closeDisclosure}>
     <a className="skip-link" href="#main-content" onClick={event => {
       event.preventDefault();
       document.getElementById("main-content")?.focus();
-    }}>Skip to content</a>
-    <aside className="premium-sidebar">
-      <div className="sidebar-brand"><Brand />
-        <button type="button" className="icon-button sidebar-collapse" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          title={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} aria-controls="main-navigation"
-          onClick={() => setCollapsed(value => !value)}>
-          {collapsed ? <PanelLeftOpen size={19} aria-hidden="true" /> : <PanelLeftClose size={19} aria-hidden="true" />}
-        </button>
-      </div>
-      <nav id="main-navigation" className="sidebar-links" aria-label="Main navigation">
+    }}>{t("Skip to content")}</a>
+    <header className="mono-header">
+      <Brand />
+      <nav className="mono-tabs" aria-label={t("Main navigation")}>
         {tabs.map(({ to, label, icon: Icon }) =>
-          <NavLink end={to === "/"} key={to} to={["/work", "/earnings", "/yukti-ai"].includes(to) ? withOrder(to, context) : to} title={t(label)}>
-            <Icon size={19} aria-hidden="true" /><span>{t(label)}</span>
+          <NavLink end={to === "/"} key={to} to={["/work", "/earnings", "/yukti-ai"].includes(to) ? withOrder(to, context) : to}>
+            <Icon size={16} aria-hidden="true" /><span>{t(label)}</span>
           </NavLink>)}
-        {isLive && <div className="sidebar-section">
-          {management.map(({ section, label, icon: Icon }) => <Link key={section} title={t(label)} to={`/setup?section=${section}`}
-            aria-current={location.pathname === "/setup" && activeSection === section ? "page" : undefined}>
-            <Icon size={19} aria-hidden="true" /><span>{t(label)}</span>
-          </Link>)}
-        </div>}
-        <div className="sidebar-section"><NavLink to="/settings" title={t("Settings")}><Settings2 size={19} aria-hidden="true" /><span>Settings</span></NavLink></div>
+        <details className="mono-more" ref={more} onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+        }}>
+          <summary data-active={management.some(item => location.pathname === `/${item.section}`)}>{t("More")} <ChevronDown size={14} aria-hidden="true" /></summary>
+          <div className="mono-menu">{management.map(({ section, label, icon: Icon }) => <Link key={section} to={`/${section}`}
+            aria-current={location.pathname === `/${section}` ? "page" : undefined}>
+            <Icon size={17} aria-hidden="true" /> {t(label)}
+          </Link>)}</div>
+        </details>
       </nav>
-    </aside>
-    <header className="premium-header">
-      <div className="premium-mobile">
-        <button ref={menuButton} type="button" className="icon-button" aria-label={t("Menu")} aria-controls="main-navigation"
-          aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><Menu size={20} aria-hidden="true" /></button>
-        <Brand />
+      <div className="header-account">
+        <details className="coordinator-menu" ref={profile} onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+        }}>
+          <summary className="icon-button coordinator-avatar" role="button" aria-label={t("Coordinator menu")} ref={profileTrigger}>
+            {coordinator.name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase() || "C"}
+          </summary>
+          <div className="coordinator-popover"><strong>{coordinator.name}</strong>
+            <Link className="button button--outline" to="/settings"><Settings2 size={17} aria-hidden="true" /> {t("Settings")}</Link>
+            <button type="button" className="button button--outline" onClick={signOut}><LogOut size={17} aria-hidden="true" /> {t("Sign out")}</button>
+          </div>
+        </details>
       </div>
+    </header>
+    <aside className="mono-dock" aria-label={t("Workspace tools")}>
+      <NavLink className="icon-button" to="/settings" aria-label={t("Settings")} title={t("Settings")}><Settings2 size={20} aria-hidden="true" /></NavLink>
+      <NotificationBell key={location.pathname} {...notifications} seen={seen} onRead={markRead} />
+      <ThemeButton />
+      <details className="mono-language" ref={languageMenu} onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+      }}>
+        <summary className="icon-button" aria-label={t("Language")} title={t("Language")}><Globe2 size={20} aria-hidden="true" /></summary>
+        <div className="mono-menu"><LanguagePicker /></div>
+      </details>
+    </aside>
+    <main id="main-content" className="main" tabIndex={-1}>
       <div className="workspace-search" onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setSearchOpen(false);
       }} onKeyDown={event => { if (event.key === "Escape") { setSearchOpen(false); event.stopPropagation(); } }}>
@@ -146,23 +160,6 @@ export default function Layout({ coordinator, signOut }: { coordinator: Coordina
             : <p role="status">{t("No matching pages or active orders.")}</p>}
         </div>}
       </div>
-      <div className="header-account">
-        <ThemeButton />
-        <NotificationBell key={location.pathname} {...notifications} seen={seen} onRead={markRead} />
-        <details className="coordinator-menu" ref={profile} onBlur={event => {
-          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-        }}>
-          <summary className="icon-button coordinator-avatar" role="button" aria-label="Coordinator menu" ref={profileTrigger}>
-            {coordinator.name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase() || "C"}
-          </summary>
-          <div className="coordinator-popover"><strong>{coordinator.name}</strong>
-            <Link className="button button--outline" to="/settings"><Settings2 size={17} aria-hidden="true" /> {t("Settings")}</Link>
-            <button type="button" className="button button--outline" onClick={signOut}><LogOut size={17} aria-hidden="true" /> {t("Sign out")}</button>
-          </div>
-        </details>
-      </div>
-    </header>
-    <main id="main-content" className="main" tabIndex={-1}>
       <div className="workspace-page" key={location.pathname}>
         <Outlet context={{ ...coordinator, dashboard, notifications } satisfies WorkspaceContext} />
       </div>

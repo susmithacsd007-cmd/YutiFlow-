@@ -19,7 +19,7 @@ import Work from "./pages/Work";
 import { State } from "./components/ui";
 import type { Coordinator } from "./types/auth";
 
-const protectedPaths = new Set(["/", "/orders", "/work", "/yukti-ai", "/earnings", "/setup", "/notifications", "/settings"]);
+const protectedPaths = new Set(["/", "/orders", "/work", "/yukti-ai", "/earnings", "/setup", "/members", "/materials", "/products", "/notifications", "/settings"]);
 
 export default function App() {
   const [coordinator, setCoordinator] = useState<Coordinator | null>();
@@ -70,6 +70,9 @@ export default function App() {
       <Route path="/settings" element={<Settings />} />
       <Route path="/notifications" element={<Notifications />} />
       <Route path="/setup" element={<Setup />} />
+      <Route path="/members" element={<Setup section="members" />} />
+      <Route path="/materials" element={<Setup section="materials" />} />
+      <Route path="/products" element={<Setup section="products" />} />
       <Route path="/orders" element={<Orders />} />
       <Route path="/orders/new" element={<NewOrder />} />
       <Route path="/orders/:orderId/edit" element={<NewOrder />} />

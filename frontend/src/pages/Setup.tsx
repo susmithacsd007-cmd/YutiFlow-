@@ -1,13 +1,20 @@
-import { shgDateTimeToIso as dateTime } from "../api/dates";
+import { Boxes, Package, UsersRound } from "lucide-react";
+import { ordersApi, sampleCost } from "../api/orders";
+import { variants as sampleVariants, materials as sampleMaterials } from "../mocks/orders";
+import { StatTiles } from "../components/StatTiles";
+import { displayOrderReference } from "../api/orderContext";
+import type { WorkspaceContext } from "../components/Layout";
+import type { Dashboard, MaterialAvailability } from "../types/orders";
+import { daysUntil, shgDateTimeToIso as dateTime } from "../api/dates";
 import { StatusIndicator } from "../components/StatusIndicator";
 import { useLanguage } from "../components/Language";
 import { useCallback, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { ApiError, isLive, request, retryKey } from "../api/client";
 import { setupApi, type SetupData, type SetupMember } from "../api/setup";
 import { useQuery } from "../api/useQuery";
-import { Button, Card, Field, PageHeading, State } from "../components/ui";
-import { dateLabel, dateTimeLabel } from "../components/orderDisplay";
+import { Button, Card, EmptyState, Field, LoadError, PageHeading, State } from "../components/ui";
+import { dateLabel, dateTimeLabel, money } from "../components/orderDisplay";
 
 type Saved = () => void;
 const value = (data: FormData, key: string) => String(data.get(key) ?? "").trim();
@@ -66,17 +73,46 @@ function MemberForm({ member, saved }: { member?: SetupMember; saved: Saved }) {
   </WriteForm>;
 }
 
-function MemberSetup({ data, saved }: { data: SetupData; saved: Saved }) {
+function MemberSetup({ data, saved, writable }: { data: SetupData; saved: Saved; writable: boolean }) {
+  const { t } = useLanguage();
+  const [params] = useSearchParams();
+  const filter = params.get("view") ?? "all";
+  const [query, setQuery] = useState("");
+  const active = data.members.filter(member => member.active);
+  const confirmed = active.filter(member => hasConfirmedWindow(member));
+  const home = active.filter(member => member.workMode === "home");
+  const shown = ({confirmed, pending: active.filter(member => !hasConfirmedWindow(member)), home} as Record<string, SetupMember[]>)[filter] ?? data.members;
+  const visible = shown.filter(member => [member.name, ...member.skills].some(text => text.toLowerCase().includes(query.trim().toLowerCase())));
   return <div className="order-form">
-    <Card><details className="setup-disclosure" open={!data.members.length}>
-      <summary>Add a member</summary><p className="muted">A phone or account is optional.</p><MemberForm saved={saved} />
-    </details></Card>
-    <Card><h2>Member list</h2>
-      {!data.members.length && <State kind="empty">No members saved yet.</State>}
-      <ul className="split-list">{data.members.map((member) => <li key={member.id}>
+    <StatTiles compact metrics={[
+      {label:"Registered members", value:String(data.members.length), detail:"Member directory", to:"/members"},
+      {label:"Availability confirmed", value:String(confirmed.length), detail:"Current or upcoming confirmed windows", to:"?view=confirmed"},
+      {label:"Awaiting confirmation", value:String(active.length - confirmed.length), detail:"Active members without confirmed windows", to:"?view=pending"},
+      {label:"Home-based members", value:String(home.length), detail:"Active home-based members", to:"?view=home"},
+    ]} />
+    <Card><h2>{t("Member availability")}</h2>
+      {active.length ? <div className="management-meter"><meter min={0} max={active.length} value={confirmed.length} aria-label={t("Availability confirmed")} /><span>{confirmed.length} / {active.length} {t("Confirmed")}</span></div> :
+        <p className="muted">{t("No active members to report.")}</p>}
+      <MemberWork members={data.members} />
+    </Card>
+    {writable && <Card><details id="add-member" className="setup-disclosure" open={!data.members.length || undefined}>
+      <summary>{t("Add a member")}</summary><p className="muted">{t("A phone or account is optional.")}</p><MemberForm saved={saved} />
+    </details></Card>}
+    <Card><h2>{t("Member directory")}</h2>
+      <nav className="mono-segments" aria-label={t("Filter members")}>
+        {[["all","All"],["confirmed","Confirmed"],["pending","Awaiting confirmation"],["home","Home-based"]].map(([id,label]) =>
+          <Link key={id} to={id === "all" ? "/members" : `?view=${id}`} aria-current={filter === id ? "page" : undefined}>{t(label)}</Link>)}
+      </nav>
+      <Field label="Search members or skills" type="search" value={query} onChange={event => setQuery(event.target.value)} />
+      {!visible.length && <EmptyState title={data.members.length ? "No matching members" : "No members saved yet."}
+        description={data.members.length ? "Try a different name, skill or filter." : "Add a member to start recording skills and availability."}>
+        {writable && !data.members.length && <Button onClick={() => openForm("add-member")}>Add a member</Button>}
+      </EmptyState>}
+      <ul className="split-list">{visible.map((member) => <li key={member.id}>
         <div className="spread"><strong>#{member.id} · {member.name}</strong><StatusIndicator tone={member.active ? "safe" : "pending"}>{member.active ? "Active" : "Deactivated"}</StatusIndicator></div>
         <p className="muted">{member.workMode ?? "Where they work unset"} · {member.phone ? "Phone on file" : "No phone"}{member.skills.length ? ` · ${member.skills.join(", ")}` : ""}</p>
-        {member.active && <details className="ai-form"><summary>Edit, schedule or deactivate {member.name}</summary>
+        {member.active && <StatusIndicator tone={hasConfirmedWindow(member) ? "safe" : "pending"}>{hasConfirmedWindow(member) ? t("Confirmed") : t("Awaiting confirmation")}</StatusIndicator>}
+        {member.active && writable && <details className="ai-form"><summary>Edit, schedule or deactivate {member.name}</summary>
           <MemberForm member={member} saved={saved} />
           <WriteForm action={`members/${member.id}/default-schedule`} label="Save default schedule" saved={saved}
             payload={(form) => ({ days: form.getAll("days").map(Number), startsAt: value(form, "start"), endsAt: value(form, "end") })}>
@@ -129,6 +165,7 @@ async function loadCustody() {
 }
 
 function InventoryOperations({ data, saved }: { data: SetupData; saved: Saved }) {
+  const { t } = useLanguage();
   const [revision, setRevision] = useState(0);
   const query = useCallback(() => { void revision; return loadCustody(); }, [revision]);
   const { data: info, error } = useQuery(query, true);
@@ -143,6 +180,12 @@ function InventoryOperations({ data, saved }: { data: SetupData; saved: Saved })
     <ul className="split-list">{inventory.lots.map((lot) => <li key={lot.id}>
       Lot #{lot.id} · {lot.name} · {lot.balance} {lot.unit} verified · {lot.held} issued and unconsumed
     </li>)}</ul>
+    <h3>{t("Material reservations")}</h3>
+    {inventory.reservations.length ? <ul className="split-list">{inventory.reservations.map(reservation => {
+      const material = data.materials.find(row => Number(row.id) === reservation.materialId);
+      return <li key={reservation.id}><Link className="inline-link" to={`/orders/${encodeURIComponent(reservation.orderId)}`}>{displayOrderReference(reservation.orderId)}</Link>
+        {" · "}{material?.name ?? t("Material")} · {reservation.remaining} {material?.unit} {t("Reserved")}</li>;
+    })}</ul> : <p className="muted">{t("No material reservations.")}</p>}
     <details className="ai-form"><summary>Record unexpected physical receipt</summary>
       <WriteForm action="/inventory/unexpected" label="Verify unexpected receipt" saved={refresh}
         payload={(form) => ({materialId:number(form,"material"),quantity:value(form,"quantity"),supplier:value(form,"supplier"),unitCost:value(form,"cost")})}>
@@ -196,23 +239,13 @@ function MaterialSetup({ data, saved }: { data: SetupData; saved: Saved }) {
   const loadReceipts = useCallback(() => { void receiptsVersion; return expectedReceipts(); }, [receiptsVersion]);
   const { data: receipts, error: receiptError } = useQuery(loadReceipts, true);
   return <div className="order-form">
-    <Card><details className="setup-disclosure" open={!data.materials.length}><summary>Add a material</summary>
+    <Card><details id="add-material" className="setup-disclosure" open={!data.materials.length || undefined}><summary>Add a material</summary>
       <WriteForm action="materials" saved={saved} label="Add material"
       payload={(form) => ({ name: value(form, "name"), category: value(form, "category"), unit: value(form, "unit") })}>
       <div className="form-grid"><Field label="Material name" name="name" required /><Field label="Category" name="category" required />
         <Field label="Stock unit" name="unit" placeholder="e.g. kg, m or jar" required /></div>
     </WriteForm></details></Card>
-    <Card><h2>Material inventory</h2>
-      {!data.materials.length && <State kind="empty">No materials saved yet.</State>}
-      <ul className="split-list">{data.materials.map((material) => {
-        const available = Math.max(0, Number(material.physical) - Number(material.reserved));
-        return <li key={material.id}><div className="spread"><strong>{material.name}</strong>
-          <StatusIndicator tone={available ? "safe" : "warning"}>{available ? `${available} ${material.unit} free now` : "No free stock"}</StatusIndicator>
-        </div>
-          <p>{material.physical} {material.unit} on hand · {material.reserved} reserved for orders</p>
-          <p className="muted">{material.incoming} {material.unit} expected{material.eta ? ` · ${dateLabel(material.eta)}` : ""}</p>
-        </li>;
-      })}</ul>
+    <Card>
       <h3 className="ai-form">Expected receipts</h3>
       {receiptError ? <State kind="error">{receiptError}</State> : !receipts ? <State kind="loading">Loading expected receipts…</State> :
         !receipts.length ? <p className="muted">No expected receipts.</p> :
@@ -265,25 +298,25 @@ function VersionForm({ data, variant, saved }: { data: SetupData; variant: numbe
   </WriteForm>;
 }
 
-function ProductSetup({ data, saved }: { data: SetupData; saved: Saved }) {
+function ProductSetup({ data, saved, tab }: { data: SetupData; saved: Saved; tab: string }) {
   const [product, setProduct] = useState("");
   const [variant, setVariant] = useState("");
   const [setId, setSetId] = useState("");
   const fields = data.attributeSets.find((entry) => String(entry.id) === setId)?.keys ?? [];
   return <div className="order-form">
-    <Card><h2>Add a product</h2>
+    {tab === "products" && <Card><details id="add-product" className="setup-disclosure" open={!data.products.length || undefined}><summary>Add a product</summary>
       <WriteForm action="products" label="Add product" saved={saved} payload={(form) => ({ name: value(form, "name"), category: value(form, "category") })}>
         <div className="form-grid"><Field label="Product name" name="name" required /><Field label="Product category" name="category" required /></div>
-      </WriteForm></Card>
-    <Card><h2>Product options</h2>
+      </WriteForm></details></Card>}
+    {tab === "products" && <Card><h2>Product options</h2>
       <WriteForm action="attributes" label="Save product options" saved={saved} payload={(form) => ({ name: value(form, "name"), keys: csv(value(form, "keys")) })}>
         <div className="form-grid"><Field label="Option group name" name="name" required /><Field label="Options (comma-separated)" name="keys" placeholder="size, colour, spice level" required /></div>
-      </WriteForm></Card>
+      </WriteForm></Card>}
     <Card><h2>Product types and production methods</h2><p className="muted">A saved production method is used for future orders. Earlier orders and their agreed pay stay the same.</p>
       <div className="field ai-form"><label htmlFor="setup-product">Product to configure</label><select id="setup-product" value={product} onChange={(event) => { setProduct(event.target.value); setVariant(""); }}>
         <option value="">Select a product</option>{data.products.map((entry) => <option key={entry.id} value={entry.id}>{entry.name} · {entry.category}</option>)}
       </select></div>
-      {product && <WriteForm key={product} action={`products/${product}/variants`} label="Add product type" saved={saved} payload={(form) => ({
+      {tab === "products" && product && <WriteForm key={product} action={`products/${product}/variants`} label="Add product type" saved={saved} payload={(form) => ({
         name: value(form, "name"), sku: value(form, "sku") || null, attributeSetId: Number(setId) || null,
         attributes: Object.fromEntries(fields.map((field, index) => [field, value(form, `attr-${index}`)]).filter(([, text]) => text)),
       })}>
@@ -294,11 +327,11 @@ function ProductSetup({ data, saved }: { data: SetupData; saved: Saved }) {
           {fields.map((field, index) => <Field key={field} label={field} name={`attr-${index}`} />)}
         </div>
       </WriteForm>}
-      {product && <div className="field ai-form"><label htmlFor="setup-variant">Product type to make</label><select id="setup-variant" value={variant} onChange={(event) => setVariant(event.target.value)}>
+      {tab === "methods" && product && <div className="field ai-form"><label htmlFor="setup-variant">Product type to make</label><select id="setup-variant" value={variant} onChange={(event) => setVariant(event.target.value)}>
         <option value="">Select a variant</option>
         {data.variants.filter((entry) => String(entry.productId) === product).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
       </select></div>}
-      {variant && <>
+      {tab === "methods" && variant && <>
         <p className="muted ai-form">{Object.entries(data.variants.find((entry) => String(entry.id) === variant)?.attributes ?? {})
           .map(([name, entry]) => `${name}: ${typeof entry === "object" ? JSON.stringify(entry) : String(entry)}`).join(" · ")}</p>
         <ul className="split-list">{data.versions.filter((entry) => String(entry.variantId) === variant).map((entry) => <li key={entry.id}>
@@ -315,57 +348,262 @@ function ProductSetup({ data, saved }: { data: SetupData; saved: Saved }) {
   </div>;
 }
 
-function LiveSetup() {
+
+const hasConfirmedWindow = (member: SetupMember) =>
+  member.windows.some(window => window.status === "confirmed" && Date.parse(window.endsAt) > Date.now());
+
+function openForm(id: string) {
+  const form = document.getElementById(id);
+  if (!(form instanceof HTMLDetailsElement)) return;
+  form.open = true;
+  form.querySelector("input")?.focus();
+}
+
+const loadWork = () => request<(WorkAllocation & { memberId?: number; hours?: number; status?: string })[]>("/work");
+
+function MemberWork({ members }: { members: SetupMember[] }) {
   const { t } = useLanguage();
-  const [params, setParams] = useSearchParams();
+  const { data, error } = useQuery(loadWork);
+  const maxHours = Math.max(1, ...(data ?? []).map(row => row.hours ?? 0));
+  const joined = data?.filter(row => row.memberId != null && members.some(member => member.id === row.memberId));
+  return <div className="ai-form">
+    <h3>{t("Assigned work")}</h3>
+    {error ? <State kind="error">{error}</State> : !data ? <State kind="loading">Loading assignments…</State> :
+      !data.length ? <p>{t("No work assigned yet")}</p> :
+      <ul className="split-list">{data.map(row => <li key={row.id}>
+        <strong>{row.memberName}</strong>{" · "}{row.task}{row.hours != null && ` · ${row.hours} h`}{" · "}
+        <Link className="inline-link" to={`/work?order=${encodeURIComponent(row.orderId)}`}>{displayOrderReference(row.orderId)}</Link>
+        {row.hours != null && <div className="management-meter"><meter min={0} max={maxHours} value={row.hours} aria-label={`${row.task} · ${row.memberName} · ${t("Assigned hours")}`} /></div>}
+      </li>)}</ul>}
+    {joined && joined.length > 0 && <p>{t("Assignments linked to member records")}: {joined.length}</p>}
+    <Link className="inline-link" to="/earnings">{t("View individual member earnings")}</Link>
+  </div>;
+}
+
+function MaterialOverview({ materials, writable, alerts = [] }: { materials: MaterialAvailability[]; writable: boolean; alerts?: Dashboard["alerts"] }) {
+  const { t, language } = useLanguage();
+  const [params] = useSearchParams();
+  const filter = params.get("view") ?? "all";
+  const [search, setSearch] = useState("");
+  const numberFormat = new Intl.NumberFormat(language + "-IN", { maximumFractionDigits: 3 });
+  const amount = (value: number, unit: string) => `${numberFormat.format(value)} ${unit}`;
+  const free = (material: MaterialAvailability) => Math.max(0, material.physical - material.reserved);
+  const delayed = (material: MaterialAvailability) => material.incoming > 0 && !!material.eta && daysUntil(material.eta) < 0;
+  const views = [
+    {id:"all", label:"All", metric:"Tracked materials", predicate: (_material: MaterialAvailability) => true},
+    {id:"low", label:"No free stock", metric:"No free stock", predicate: (material: MaterialAvailability) => free(material) === 0},
+    {id:"incoming", label:"Incoming", metric:"Incoming deliveries", predicate: (material: MaterialAvailability) => material.incoming > 0},
+    {id:"delayed", label:"Delayed", metric:"Delayed deliveries", predicate: delayed},
+  ];
+  const selected = views.find(view => view.id === filter) ?? views[0];
+  const visible = materials.filter(selected.predicate).filter(material =>
+    material.name.toLowerCase().includes(search.trim().toLowerCase()));
+  return <>
+    <StatTiles compact metrics={views.map(view => ({
+      label:view.metric, value:numberFormat.format(materials.filter(view.predicate).length),
+      detail:view.id === "all" ? "Material inventory" : view.label, to:`/materials?view=${view.id}`,
+    }))} />
+    {materials.length > 0 && <Card><h2>{t("Stock overview")}</h2>
+      <ul className="split-list">{materials.map(material => <li key={material.id}>
+        <strong>{material.name}</strong>
+        <div className="management-meter">
+          <meter min={0} max={Math.max(free(material) + Number(material.reserved), 0.001)} value={free(material)}
+            aria-label={`${material.name} · ${t("Free stock")}`} />
+          <span>{amount(free(material), material.unit)} {t("Free stock")} · {amount(material.reserved, material.unit)} {t("Reserved")}</span>
+        </div>
+      </li>)}</ul>
+    </Card>}
+    <Card><h2>{t("Material inventory")}</h2>
+      <nav className="mono-segments" aria-label={t("Filter materials")}>{views.map(view =>
+        <Link key={view.id} to={`?view=${view.id}`} aria-current={selected.id === view.id ? "page" : undefined}>{t(view.label)}</Link>)}</nav>
+      <Field label="Search materials" type="search" value={search} onChange={event => setSearch(event.target.value)} />
+      {visible.length ? <div className="mono-table-frame ai-form"><table className="mono-order-table" role="table">
+        <thead role="rowgroup"><tr role="row">{["Material","Free stock","Reserved","Incoming","Arrival","Status"].map(label =>
+          <th role="columnheader" key={label} scope="col">{t(label)}</th>)}</tr></thead>
+        <tbody role="rowgroup">{visible.map(row => <tr role="row" key={row.id}>
+          <th role="rowheader" scope="row" data-label={t("Material")}>{row.name}</th>
+          <td role="cell" data-label={t("Free stock")}>{amount(free(row), row.unit)}</td>
+          <td role="cell" data-label={t("Reserved")}>{amount(row.reserved, row.unit)}</td>
+          <td role="cell" data-label={t("Incoming")}>{amount(row.incoming, row.unit)}</td>
+          <td role="cell" data-label={t("Arrival")}>{row.eta ? dateLabel(row.eta, language + "-IN") : "—"}</td>
+          <td role="cell" data-label={t("Status")}>
+            {delayed(row) && <StatusIndicator tone="warning">{t("Delayed delivery")}</StatusIndicator>}
+            <StatusIndicator tone={free(row) > 0 ? "safe" : "warning"}>{t(free(row) > 0 ? "In stock" : "No free stock")}</StatusIndicator>
+          </td>
+        </tr>)}</tbody>
+      </table></div> : <EmptyState title={materials.length ? "No matching materials" : "No materials saved yet."}
+        description={materials.length ? "Try another search or filter." : "Add a material to begin tracking stock."}>
+        {writable && !materials.length && <Button onClick={() => openForm("add-material")}>Add a material</Button>}
+      </EmptyState>}
+    </Card>
+    {alerts.some(alert => alert.orderId && alert.message?.code === "fabric_delivery_window") && <Card>
+      <h2>{t("Affected orders")}</h2>
+      <ul className="split-list">{alerts.filter(alert => alert.orderId && alert.message?.code === "fabric_delivery_window").map((alert, index) =>
+        <li key={`${alert.orderId}-${index}`}>
+          <StatusIndicator tone="warning">{t("Material delivery risk")}</StatusIndicator>{" "}
+          <Link className="inline-link" to={`/orders/${encodeURIComponent(alert.orderId!)}`}>{displayOrderReference(alert.orderId!)}</Link>
+        </li>)}</ul>
+    </Card>}
+  </>;
+}
+
+const productTabs = [["products","Products"], ["methods","Production Methods"], ["rates","Pay Rates"]] as const;
+
+function ProductsOverview({ data, saved, writable }: { data: SetupData; saved: Saved; writable: boolean }) {
+  const { t } = useLanguage();
+  const [params] = useSearchParams();
+  const tab = productTabs.find(([id]) => id === params.get("tab"))?.[0] ?? "products";
+  const versionName = (version: SetupData["versions"][number]) => data.variants.find(variant => variant.id === version.variantId)?.name
+    ?? data.products.find(product => product.id === version.productId)?.name;
+  const rates = data.versions.flatMap(version => version.tasks.filter(task => task.payRate != null).map(task => ({version, task})));
+  return <div className="management-stack">
+    <StatTiles compact metrics={[
+      {label:"Products",value:String(data.products.length),detail:"Product catalogue",to:"/products"},
+      {label:"Product variants",value:String(data.variants.length),detail:"Saved options",to:"/products"},
+      {label:"Production Methods",value:String(data.versions.length),detail:"Saved methods",to:"?tab=methods"},
+    ]} />
+    <nav className="mono-segments" aria-label={t("Product management")}>{productTabs.map(([id,label]) =>
+      <Link key={id} to={`?tab=${id}`} aria-current={tab === id ? "page" : undefined}>{t(label)}</Link>)}</nav>
+    {tab === "products" && (data.products.length ? <div className="management-grid">{data.products.map(product => <Card key={product.id}>
+      <h2>{product.name}</h2><p className="muted">{product.category}</p>
+      <ul className="split-list">{data.variants.filter(variant => variant.productId === product.id).map(variant => <li key={variant.id}>
+        <strong>{variant.name}</strong>{variant.sku && <p>{variant.sku}</p>}
+        <p className="muted">{Object.entries(variant.attributes ?? {}).map(([name, value]) => `${name}: ${typeof value === "object" ? JSON.stringify(value) : String(value)}`).join(" · ")}</p>
+      </li>)}</ul>
+      <Link className="inline-link" to="?tab=methods">{t("View production methods")}</Link>
+    </Card>)}</div> : <Card><EmptyState title="No products saved yet." description="Add a product, then configure its options and production method.">
+      {writable && <Button onClick={() => openForm("add-product")}>Add a product</Button>}
+    </EmptyState></Card>)}
+    {tab === "methods" && <Card><h2>{t("Production Methods")}</h2>
+      {data.versions.length ? <ul className="split-list">{data.versions.map(version => <li key={version.id}>
+        <strong>{versionName(version)} · {t("Version")} {version.versionNo} · {t(version.status)}</strong>
+        {version.bom.map((line, index) => <p key={index}>{line.name} · {line.quantity} {line.unit}/{line.basis} · {money(Math.round(line.unitCost * 100))}/{line.unit}</p>)}
+        {version.tasks.map((task, index) => <p key={index}>{task.name}{task.hoursPerUnit != null && ` · ${task.hoursPerUnit} h/${version.unit}`}</p>)}
+      </li>)}</ul> : <p>{t("No production methods saved yet.")}</p>}
+      <div className="ai-form"><h3>{t("Cost and fair selling price")}</h3>
+        <p>{t("Evaluate an order to see its verified cost breakdown and recommended price floor.")}</p>
+        <Link className="button button--outline" to="/orders/new">{t("New order")}</Link>
+      </div>
+    </Card>}
+    {tab === "rates" && <Card><h2>{t("Configured pay rates")}</h2>
+      {rates.length ? <ul className="split-list">{rates.map(({version,task},index) => <li key={`${version.id}-${index}`}>
+        <strong>{task.name}</strong><p>{versionName(version)} · {t("Version")} {version.versionNo}</p>
+        <p>{money(Math.round(Number(task.payRate) * 100))} · {task.payMethod === "hour" ? t("Per hour") : task.payMethod === "unit" ? t("Per unit") : task.payMethod}</p>
+      </li>)}</ul> : <p>{t("No configured pay rates available.")}</p>}
+      <Link className="inline-link" to="?tab=methods">{t("View production methods")}</Link>
+    </Card>}
+    {writable && tab !== "rates" && <ProductSetup key={tab} data={data} saved={saved} tab={tab} />}
+  </div>;
+}
+
+function SampleProducts() {
+  const { t } = useLanguage();
+  const [params] = useSearchParams();
+  const tab = productTabs.find(([id]) => id === params.get("tab"))?.[0] ?? "products";
+  return <div className="management-stack">
+    <nav className="mono-segments" aria-label={t("Product management")}>{productTabs.map(([id,label]) =>
+      <Link key={id} to={`?tab=${id}`} aria-current={tab === id ? "page" : undefined}>{t(label)}</Link>)}</nav>
+    {tab === "rates" ? <Card><EmptyState title="No configured pay rates available."
+      description="Sample labour costs do not include individual task or hourly pay configurations.">
+      <Link className="button button--outline" to="?tab=methods">{t("View production methods")}</Link>
+    </EmptyState></Card> : <div className="management-grid">{sampleVariants.map(variant => <Card key={variant.id}>
+      <h2>{variant.label}</h2>
+      {tab === "products" ? <Link className="inline-link" to="?tab=methods">{t("View production methods")}</Link> :
+        <ul className="split-list">{variant.versions.map(version => {
+          const costs = sampleCost(version);
+          const material = sampleMaterials.find(entry => entry.id === version.materialId);
+          return <li key={version.id}><strong>{version.label} · {version.unit}</strong>
+            {material && <p>{material.name} · {version.materialPerUnit} {material.unit}/{version.unit}</p>}
+            <dl className="management-facts">{[
+              ["Materials", costs.materialCents], ["Labour cost", costs.labourCents], ["Other costs", costs.overheadCents],
+              ["Production cost", costs.costCents], ["Recommended price floor", costs.floorCents],
+            ].map(([label, amount]) => <div key={label}><dt>{t(String(label))}</dt><dd>{money(Number(amount))}</dd></div>)}</dl>
+          </li>;
+        })}</ul>}
+    </Card>)}</div>}
+  </div>;
+}
+
+type Section = "members" | "materials" | "products";
+
+const headings = {
+  members: {title:"Members", description:"Manage member skills, schedules and availability.", icon:UsersRound, action:"Add a member", form:"add-member"},
+  materials: {title:"Materials", description:"Track stock, reservations and incoming supplies.", icon:Boxes, action:"Add a material", form:"add-material"},
+  products: {title:"Products & Pay Rates", description:"Manage product variants, production methods and configured pay.", icon:Package, action:"Add a product", form:"add-product"},
+};
+
+const readDatabase = () => request<{ database?: string }>("/health");
+
+function LiveManagement({ section }: { section: Section }) {
+  const { t } = useLanguage();
+  const {dashboard} = useOutletContext<WorkspaceContext>();
+  const [params] = useSearchParams();
   const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState("");
   const load = useCallback(() => { void revision; return setupApi.load(); }, [revision]);
   const { data, error } = useQuery(load, true);
-  const section = params.get("section") ?? (!data?.members.some((member) => member.active) ? "members" : !data.materials.length ? "materials" : "products");
-  const availabilityView = section === "members" && params.get("view") === "availability";
-  const activeMembers = data?.members.filter(member => member.active) ?? [];
-  const now = Date.now();
-  const awaiting = activeMembers.filter(member => !member.windows.some(window =>
-    window.status === "confirmed" && Date.parse(window.endsAt) >= now));
-  function saved() {
-    setParams(availabilityView ? { section, view: "availability" } : { section }, { replace: true });
-    setNotice("Saved.");
-    setRevision((last) => last + 1);
-  }
-  return <>
-    <PageHeading title={t(section === "members" ? "Members" : section === "materials" ? "Materials and inventory" : "Products and pay")}
-      description={section === "members" ? "Add members and update when they can work."
-        : section === "materials" ? "Check stock, expected deliveries and materials issued to members."
-        : "Manage products, production methods and agreed rates."} />
-    <nav aria-label="Setup sections" className="actions setup-sections">
-      {[["members", "Members"], ["products", "Products and pay"], ["materials", "Materials"]].map(([key, label]) =>
-        <Button key={key} aria-pressed={section === key} className={section === key ? "" : "button--outline"}
-          onClick={() => { setParams({ section: key }); setNotice(""); }}>{t(label)}</Button>)}
-      <Link className="inline-link" to="/">Back to Home</Link>
-      {section === "members" && <Link className="inline-link" to={availabilityView ? "/setup?section=members" : "/setup?section=members&view=availability"}>
-        {availabilityView ? "Show all members" : "Review availability"}
-      </Link>}
-    </nav>
-    {notice && <p className="confirmation-notice ai-form" role="status">{notice}</p>}
-    <div className="ai-form">
-      {error ? <State kind="error">{error}</State> : !data ? <State kind="loading">Loading saved SHG setup…</State> :
-        section === "members" ? <>
-          {availabilityView && <Card><h2>Member availability</h2>
-            <p>{activeMembers.length - awaiting.length} of {activeMembers.length} have confirmed availability.</p>
-            <p>{awaiting.length} awaiting confirmation.</p>
-          </Card>}
-          {availabilityView && !awaiting.length ? <p className="muted">No members awaiting confirmation.</p> :
-            <MemberSetup data={availabilityView ? { ...data, members: awaiting } : data} saved={saved} />}
-        </> :
-        section === "materials" ? <MaterialSetup data={data} saved={saved} /> : <ProductSetup data={data} saved={saved} />}
-    </div>
-  </>;
+  const { data: database } = useQuery(readDatabase);
+  const writable = database?.database === "sqlite";
+  const reload = () => setRevision(last => last + 1);
+  function saved() { setNotice("Saved."); reload(); }
+  const page = headings[section];
+  return <div className="management-stack">
+    <PageHeading title={page.title} description={page.description}>
+      {data && writable && (section !== "products" || !params.get("tab") || params.get("tab") === "products") &&
+        <Button onClick={() => openForm(page.form)}>{page.action}</Button>}
+    </PageHeading>
+    {notice && <p role="status">{t(notice)}</p>}
+    {error ? <LoadError message={error} onRetry={reload} /> : !data ? <State kind="loading">Loading management records…</State> : <>
+      {!writable && <p className="muted">{t("Editing is unavailable on this connection.")}</p>}
+      {section === "members" ? <MemberSetup data={data} saved={saved} writable={writable} /> :
+        section === "materials" ? <>
+          <MaterialOverview materials={data.materials} writable={writable} alerts={dashboard.data?.alerts} />
+          {writable && <MaterialSetup data={data} saved={saved} />}
+        </> : <ProductsOverview data={data} saved={saved} writable={writable} />}
+    </>}
+  </div>;
 }
 
-export default function Setup() {
-  return isLive ? <LiveSetup /> : <>
-    <PageHeading title="SHG setup" />
-    <State kind="empty">Connect the workspace to manage members, materials and products.</State>
-  </>;
+function SampleManagement({ section }: { section: Section }) {
+  const { t } = useLanguage();
+  const { dashboard } = useOutletContext<WorkspaceContext>();
+  const [revision, setRevision] = useState(0);
+  const loadDashboard = useCallback(() => { void revision; return ordersApi.dashboard(); }, [revision]);
+  const result = useQuery(loadDashboard, true);
+  const data = result.data ?? dashboard.data;
+  const page = headings[section];
+  return <div className="management-stack">
+    <PageHeading title={page.title} description={page.description} />
+    {section === "products" ? <SampleProducts /> :
+      result.error ? <LoadError message={result.error} onRetry={() => setRevision(value => value + 1)} /> :
+        !data ? <State kind="loading">Loading management records…</State> :
+          section === "materials" ? <>
+            <MaterialOverview materials={data.materials} writable={false} alerts={data.alerts} />
+            <Card><h2>{t("Material reservations")}</h2><p>{t("Sample stock includes reserved totals. Order-level reservation records require a connected workspace.")}</p></Card>
+          </> : <>
+            <StatTiles compact metrics={[
+              {label:"Registered members",value:String(data.registeredMembers),detail:"Synthetic data",to:"/members"},
+              {label:"Availability confirmed",value:String(data.confirmedMembers),detail:"Synthetic data",to:"/work"},
+              {label:"Awaiting confirmation",detail:"Not available",to:"/work"},
+              {label:"Home-based members",detail:"Not available",to:"/work"},
+            ]} />
+            <Card><h2>{t("Member availability")}</h2>
+              {data.registeredMembers > 0 && <div className="management-meter"><meter min={0} max={data.registeredMembers} value={data.confirmedMembers}
+                aria-label={t("Availability confirmed")} /><span>{data.confirmedMembers} / {data.registeredMembers} {t("Confirmed")}</span></div>}
+            </Card>
+            <Card><EmptyState title="Member directory unavailable in sample mode" description="The sample dashboard provides totals only. Connect a workspace to manage individual members.">
+              <Link className="button button--outline" to="/work">{t("View work")}</Link>
+            </EmptyState></Card>
+          </>}
+  </div>;
+}
+
+export default function Setup({ section }: { section?: Section }) {
+  const [params] = useSearchParams();
+  if (!section) {
+    const legacy = params.get("section");
+    const destination = legacy === "materials" || legacy === "products" ? legacy : "members";
+    return <Navigate replace to={`/${destination}${params.get("view") === "availability" ? "?view=pending" : ""}`} />;
+  }
+  return isLive ? <LiveManagement key={section} section={section} /> : <SampleManagement key={section} section={section} />;
 }

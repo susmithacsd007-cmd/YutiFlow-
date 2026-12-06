@@ -67,6 +67,13 @@ function requireOrder(orders: Order[], id: string) {
   return order;
 }
 
+export function sampleCost(version: {materialCents: number; labourCents: number; overheadCents: number; marginPercent: number}) {
+  const { materialCents, labourCents, overheadCents, marginPercent } = version;
+  const costCents = materialCents + labourCents + overheadCents;
+  return { materialCents, labourCents, overheadCents, costCents,
+    floorCents: Math.ceil(costCents * 100 / (100 - marginPercent)) };
+}
+
 function evaluate(order: Order, orders: Order[]): Evaluation {
   validate(order);
   const { stock, minutes } = availability(orders.filter((entry) => entry.id !== order.id));
@@ -75,9 +82,8 @@ function evaluate(order: Order, orders: Order[]): Evaluation {
   const limiting = new Set<string>();
   const items = order.items.map((item) => {
     const { variant, version } = profile(item);
-    const { materialCents, labourCents, overheadCents } = version;
-    const costCents = materialCents + labourCents + overheadCents;
-    const floorCents = Math.ceil(costCents * 100 / (100 - version.marginPercent));
+    const cost = sampleCost(version);
+    const { costCents, floorCents } = cost;
     const offeredCents = cents(item.offeredPrice);
     const materialLeft = free.get(version.materialId) ?? 0;
     const materialCapacity = Math.floor(materialLeft / version.materialPerUnit);
@@ -89,7 +95,7 @@ function evaluate(order: Order, orders: Order[]): Evaluation {
     availableMinutes -= feasibleQuantity * version.minutesPerUnit;
     return {
       label: `${variant.label} · ${version.label}`, unit: item.unit,
-      materialCents, labourCents, overheadCents, costCents, floorCents, offeredCents,
+      ...cost, offeredCents,
       marginPercent: offeredCents === 0 ? null : (offeredCents - costCents) * 100 / offeredCents,
       feasibleQuantity, belowFloor: offeredCents < floorCents,
     };

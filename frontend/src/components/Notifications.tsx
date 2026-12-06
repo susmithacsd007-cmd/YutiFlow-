@@ -44,7 +44,7 @@ export function alertSeverity(alert: Alert): { tone: StatusTone; label: string }
 function alertAction(alert: Alert) {
   const title = alert.title.toLowerCase();
   if (/production|handover|quality/.test(title)) return { path: withOrder("/work", alert.orderId ?? ""), label: "Update progress" };
-  if (/availability changed|capacity/.test(title) && isLive) return { path: "/setup?section=members", label: "Review availability" };
+  if (/availability changed|capacity/.test(title) && isLive) return { path: "/members", label: "Review availability" };
   return { path: withOrder("/yukti-ai", alert.orderId ?? ""), label: "Review problem" };
 }
 

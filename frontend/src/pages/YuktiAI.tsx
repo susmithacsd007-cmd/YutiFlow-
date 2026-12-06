@@ -1,4 +1,4 @@
-import { ArrowRight, AudioLines, Mail, Mic, Send, Sparkles, SquarePen } from "lucide-react";
+import { ArrowRight, AudioLines, Mic, Send, Sparkles } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { displayOrderReference, findOrderReferences, validOrderContext } from "../api/orderContext";
@@ -23,7 +23,6 @@ const types = [
   ["member_unavailable", "Member unavailable", "सदस्य अनुपलब्ध"],
   ["other", "Other", "अन्य"],
 ] as const;
-const modes = ["text", "voice"] as const;
 
 export default function YuktiAI() {
   const { data: orders } = useQuery(ordersApi.list);
@@ -31,7 +30,7 @@ export default function YuktiAI() {
   const eligible = orders?.filter((order) => ["confirmed", "in_production", "ready"].includes(order.status)) ?? [];
   const [params, setParams] = useSearchParams();
   const [draft, setDraft] = useState<DisruptionDraft>({ ...blank, orderId: validOrderContext(params.get("order")) });
-  const [mode, setMode] = useState<typeof modes[number] | "email">("text");
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const { language, setLanguage, t } = useLanguage();
   const hi = language === "hi";
   const tr = (english: string, hindi: string) => hi ? hindi : t(english);
@@ -52,11 +51,6 @@ export default function YuktiAI() {
   const requestKey = useRef(retryKey());
   const results = useRef<HTMLDivElement>(null);
   const voice = useDictation(language + "-IN", (transcript) => setText((old) => [old, transcript].filter(Boolean).join(" ").slice(0, 1000)));
-  const modeCopy = {
-    text: { label: tr("Text", "टेक्स्ट"), icon: SquarePen },
-    voice: { label: tr("Voice", "आवाज़"), icon: Mic },
-    email: { label: tr("Paste email", "ईमेल पेस्ट करें"), icon: Mail },
-  };
 
   function extractLocally() {
     const details = text.trim();
@@ -215,10 +209,9 @@ export default function YuktiAI() {
       </div> : <>
         <form className="workflow-send" onSubmit={submitProblem}>
           <div className="field">
-            <label className="sr-only" htmlFor="recovery-update">{mode === "email" ? tr("Email subject and message", "ईमेल का विषय और संदेश") : tr("Disruption details", "समस्या का विवरण")}</label>
+            <label className="sr-only" htmlFor="recovery-update">{tr("Disruption details", "समस्या का विवरण")}</label>
             <textarea id="recovery-update" value={text} maxLength={1000} rows={2} required disabled={busy}
-              placeholder={mode === "email" ? tr("Paste the email subject and message…", "ईमेल विषय और संदेश पेस्ट करें…")
-                : tr("Tell Yukti AI what happened…", "युक्ति AI को बताएँ क्या हुआ…")}
+              placeholder={tr("Tell Yukti AI what happened…", "युक्ति AI को बताएँ क्या हुआ…")}
               onChange={event => setText(event.target.value)} />
           </div>
           <Button type="submit" disabled={busy || voice.listening || !text.trim()}>
@@ -226,12 +219,10 @@ export default function YuktiAI() {
           </Button>
         </form>
         <div className="workflow-tools">
-          {([...modes, "email"] as const).map(key => {
-            const { label, icon: Icon } = modeCopy[key];
-            return <Button key={key} className="button--outline" aria-pressed={mode === key} disabled={busy || voice.listening} onClick={() => {
-              setMode(key); if (key === "email") document.getElementById("recovery-update")?.focus();
-            }}><Icon size={16} aria-hidden="true" />{label}</Button>;
-          })}
+          <Button className="button--outline" aria-expanded={voiceOpen} disabled={busy || voice.listening}
+            onClick={() => setVoiceOpen(open => !open)}>
+            <Mic size={16} aria-hidden="true" />{tr("Voice", "आवाज़")}
+          </Button>
           <Button className="button--outline" aria-expanded={reviewOpen} onClick={() => setReviewOpen(value => !value)}>
             {selectedOrder ? displayOrderReference(selectedOrder.id) + " · " : ""}{tr("Order and issue", "ऑर्डर और समस्या")}
           </Button>
@@ -240,7 +231,7 @@ export default function YuktiAI() {
             {Object.entries(languages).map(([code, name]) => <option key={code} value={code} lang={code}>{name}</option>)}
           </select>
         </div>
-        {mode === "voice" && <div className="workflow-voice">
+        {voiceOpen && <div className="workflow-voice">
           <Button className="button--outline" disabled={!voice.supported || busy} onClick={voice.toggle}>
             <AudioLines size={17} aria-hidden="true" />{voice.listening ? tr("Stop listening", "सुनना बंद करें") : tr("Start microphone", "माइक्रोफ़ोन चालू करें")}
           </Button>
