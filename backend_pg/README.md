@@ -1,25 +1,25 @@
 # YuktiFlow PostgreSQL backend
 
-This directory contains the FastAPI application for PostgreSQL 16. Authentication, dashboard and catalog reads, single-item drafts, pricing, feasibility, order confirmation, work allocation and manual disruption reporting are implemented. PostgreSQL recovery approval, production, quality and settlement integration are pending.
+The development backend uses FastAPI and PostgreSQL 16. Revision 024 includes the verified foundation, onboarding and Settings, workforce management, and manufacturing catalogue and pricing through B3.
 
-## Local setup
-
-From the repository root in PowerShell, install the dependencies and run the connection script. Enter your database password at the hidden prompt.
+## Start from the repository root
 
 ~~~powershell
 python -m pip install -r backend_pg/requirements.txt
-.\backend_pg\connect-local.ps1
+$env:DATABASE_URL = Read-Host 'PostgreSQL URL for the restricted runtime login' -MaskInput
+python -m uvicorn backend_pg.main:app --host 127.0.0.1 --port 8001
 ~~~
 
-For a fresh, empty local database named `yuktiflow` dedicated to synthetic development, run the same script with `-InitializeSynthetic`. It backs up the target before initialization. The current synthetic coordinator is `coordinator@synthetic.invalid` with password `yukti-demo`. Use that account only for the local synthetic demo.
+Use a development database that has been upgraded to the current Alembic revision by the migration operator. The API login must inherit the existing yukti_runtime role. See the [environment example](.env.example) and [implementation checklist](IMPLEMENTATION_CHECKLIST.md).
 
-FastAPI listens on http://127.0.0.1:8001 by default. Check `/ready` for database connectivity and `/docs` for the API.
+- GET /health checks application liveness.
+- GET /ready checks PostgreSQL 16 connectivity using the runtime login.
+- /docs displays the available API endpoints.
 
-## Backend file inventory
+## Source
 
-- `api/` contains status, prototype read/authentication and order workflow routes.
-- `core/`, `db/`, `models/`, `schemas/` and `services/` contain application configuration, PostgreSQL session setup, models, API types and authentication.
-- `engines/` contains deterministic pricing, feasibility and recovery calculations.
-- `migrations/` contains Alembic scaffolding. The baseline, additive SQL migrations and synthetic seed remain at the repository root because the PowerShell setup script reads them there.
-- `tests/` contains unit tests and the disposable PostgreSQL integration test.
-- `STEP1.md` is a historical record of the initial setup.
+- [API routers](api), [validation schemas](schemas), [database sessions](db), [security and HTTP handling](core)
+- [Business services](services), [deterministic engines](engines), [migrations](migrations/versions), [tests](tests)
+- [Historical bootstrap notes](STEP1.md) and [database planning context](../database-reference/YUKTIFLOW_BACKEND_CONTEXT.md)
+
+B3 manufacturing profiles can be quoted through the catalogue API. The legacy single-item order workflow uses its existing profiles. Production, settlement and recovery execution on PostgreSQL remain in later stages.
