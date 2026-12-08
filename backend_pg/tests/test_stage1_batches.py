@@ -77,10 +77,18 @@ class StageOneBatches(TestCase):
               SELECT w.shg_id,w.id,w.order_item_id,oi.product_version_id INTO tenant,alloc,item,version_id
                 FROM work_allocations w JOIN order_items oi ON oi.id=w.order_item_id ORDER BY w.id LIMIT 1;
               SELECT id INTO actor FROM users WHERE shg_id=tenant LIMIT 1;
+              INSERT INTO work_allocations(shg_id,order_id,order_item_id,member_id,task_id,availability_id,
+                  starts_at,ends_at,assigned_qty,assigned_hours,pay_method,pay_rate)
+                SELECT w.shg_id,w.order_id,w.order_item_id,w.member_id,w.task_id,w.availability_id,
+                  free.starts_at,free.starts_at+interval '1 hour',5,1,w.pay_method,w.pay_rate
+                FROM work_allocations w CROSS JOIN LATERAL (
+                  SELECT max(ends_at) AS starts_at FROM work_allocations WHERE availability_id=w.availability_id
+                ) free WHERE w.id=alloc
+                RETURNING id INTO alloc;
               INSERT INTO production_batches(shg_id,order_item_id,product_version_id,reference)
                 VALUES(tenant,item,version_id,'Synthetic batch') RETURNING id INTO batch;
-              INSERT INTO production_reports(shg_id,batch_id,order_item_id,product_version_id,allocation_id,reported_by,quantity,idempotency_key,payload_hash)
-                VALUES(tenant,batch,item,version_id,alloc,actor,5,'stage1-report',decode(repeat('00',32),'hex')) RETURNING id INTO report;
+              INSERT INTO production_reports(shg_id,batch_id,order_item_id,product_version_id,allocation_id,reported_by,quantity,idempotency_key,payload_hash,business_event_key)
+                VALUES(tenant,batch,item,version_id,alloc,actor,5,'stage1-report',decode(repeat('00',32),'hex'),'stage1-event') RETURNING id INTO report;
               ASSERT NOT EXISTS(SELECT 1 FROM production_collections WHERE report_id=report);
               INSERT INTO production_collections(shg_id,report_id,batch_id,quantity,collected_by)
                 VALUES(tenant,report,batch,4,actor) RETURNING id INTO collection;

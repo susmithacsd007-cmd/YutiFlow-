@@ -1,7 +1,8 @@
-"""Single-line PostgreSQL order intake and price checks."""
+"""PostgreSQL drafts, price checks and single-item confirmation."""
 from collections import defaultdict
 from datetime import date, datetime, time
 from decimal import Decimal, ROUND_CEILING
+from types import SimpleNamespace
 import hashlib
 import json
 from typing import Annotated, Literal
@@ -67,13 +68,15 @@ def record(db, params, row, response):
 
 
 def draft_values(db, params, body):
-    if len(body.items) != 1:
-        fail(422, "single_item_required", "This PostgreSQL demo accepts one item per draft.")
-    item = body.items[0]
     due = datetime.combine(body.deadline, time(17), tzinfo=ZoneInfo("Asia/Kolkata"))
     now = execute(db, "SELECT now()", {}).scalar_one()
     if due <= now or not body.customer.strip():
         fail(422, "invalid_draft", "Enter a customer and a future delivery deadline.")
+    lines = [draft_line(db, params, item) for item in body.items]
+    return {**params, **lines[0], "customer": body.customer.strip(), "due": due}, lines[1:]
+
+
+def draft_line(db, params, item):
     version = execute(db, """SELECT v.id FROM product_versions v JOIN product_variants a
                           ON a.id=v.variant_id AND a.shg_id=v.shg_id
                           JOIN products p ON p.id=v.product_id AND p.shg_id=v.shg_id
@@ -83,8 +86,13 @@ def draft_values(db, params, body):
                       {**params, "version": int(item.versionId), "variant": int(item.variantId), "unit": item.unit}).scalar_one_or_none()
     if not version:
         fail(422, "invalid_product_version", "Choose a published version for this variant and unit.")
-    return {**params, "version": version, "customer": body.customer.strip(),
-            "quantity": item.quantity, "price": Decimal(item.offeredPrice), "due": due}
+    return {"version": version, "quantity": item.quantity, "price": Decimal(item.offeredPrice)}
+
+
+def insert_supplemental_lines(db, params, order_id, lines):
+    for line in lines:
+        execute(db, """INSERT INTO order_items(shg_id,order_id,product_version_id,quantity,offered_unit_price)
+          VALUES(:shg,:order,:version,:quantity,:price)""", {**params, **line, "order":order_id})
 
 
 @router.post("/orders", status_code=201)
@@ -93,12 +101,13 @@ def create_order(body: Draft, key: Key, actor=Depends(coordinator), data=Depends
     existing, meta = replay(db, params, actor, "api_order_create", key, body.model_dump(mode="json"))
     if existing:
         return existing["response"]
-    values = draft_values(db, params, body)
+    values, lines = draft_values(db, params, body)
     identifier = f"YF-{uuid4().int}"
     order_id = execute(db, """INSERT INTO orders(shg_id,product_version_id,order_no,customer_name,
                                 quantity,offered_unit_price,due_at)
                               VALUES (:shg,:version,:identifier,:customer,:quantity,:price,:due) RETURNING id""",
                        {**values, "identifier": identifier}).scalar_one()
+    insert_supplemental_lines(db, params, order_id, lines)
     response = order_rows(db, params, identifier)[0]
     record(db, meta, order_id, response)
     db.commit()
@@ -121,11 +130,14 @@ def edit_order(identifier: str, body: EditDraft, key: Key, actor=Depends(coordin
         fail(404, "order_not_found", "Order not found.")
     if row.status not in {"draft","checked"} or row.current_version != body.revision:
         fail(409, "stale_draft", "Reload the current draft before editing.")
-    values = draft_values(db, params, body)
+    values, lines = draft_values(db, params, body)
     execute(db, """UPDATE orders SET product_version_id=:version,customer_name=:customer,
         quantity=:quantity,offered_unit_price=:price,due_at=:due,status='draft',
         current_version=current_version+1,cost_snapshot=NULL,price_override_reason=NULL
         WHERE shg_id=:shg AND id=:oid""", {**values, "oid": row.id})
+    execute(db, """DELETE FROM order_items WHERE shg_id=:shg AND order_id=:order AND NOT is_legacy_line""",
+            {**params, "order":row.id})
+    insert_supplemental_lines(db, params, row.id, lines)
     response = order_rows(db, params, identifier)[0]
     record(db, meta, row.id, response)
     db.commit()
@@ -144,14 +156,22 @@ def compute(db, params, identifier, *, lock=False):
         fail(404, "order_not_found", "Order not found.")
     if row.status not in {"draft", "checked"}:
         fail(409, "draft_required", "Only drafts may be evaluated or confirmed.")
-    order_params = {**params, "version": row.product_version_id, "order": row.id, "due": row.due_at}
-    count = execute(db, "SELECT count(*) FROM order_items WHERE order_id=:order AND shg_id=:shg", order_params).scalar_one()
+    count = execute(db, "SELECT count(*) FROM order_items WHERE order_id=:order AND shg_id=:shg",
+                    {**params, "order":row.id}).scalar_one()
+    if count != 1:
+        fail(422, "single_item_required", "Only single-item orders can be confirmed until atomic scheduling is available.")
+    result, plan, demands = compute_line(db, params, row)
+    return row, result, plan, demands
+
+
+def compute_line(db, params, row, held=None, booked=()):
+    order_params = {**params, "version": row.product_version_id, "due": row.due_at}
     bom = execute(db, """SELECT b.* FROM bom_items b WHERE shg_id=:shg AND product_version_id=:version""",
                   order_params).all()
     tasks = execute(db, "SELECT * FROM product_tasks WHERE product_version_id=:version", order_params).all()
-    if (count != 1 or not bom or any(b.basis != "unit" for b in bom) or len(tasks) != 1
+    if (not bom or any(b.basis != "unit" for b in bom) or len(tasks) != 1
         or row.quantity != int(row.quantity)):
-        fail(422, "unsupported_profile", "Use a single-item, single-task profile with a per-unit materials list.")
+        fail(422, "unsupported_profile", "Use a single-task profile with a per-unit materials list.")
     task = tasks[0]
     if (task.duration_basis != "per_unit" or task.kind != "active" or task.setup_hours or task.min_lag_hours
         or not task.hours_per_unit or task.default_pay_method not in {"unit", "hour"}):
@@ -169,7 +189,7 @@ def compute(db, params, identifier, *, lock=False):
         balance = execute(db, """SELECT material_supply_at(:mid,now(),false),
             COALESCE((SELECT sum(remaining) FROM v_reservation_balance
                       WHERE material_id=:mid AND status='active'),0)""", {"mid": mid}).one()
-        stock[str(mid)] = feasibility.Stock(max(Decimal(0), balance[0]), max(Decimal(0), balance[1]))
+        stock[str(mid)] = feasibility.Stock(max(Decimal(0), balance[0]), max(Decimal(0), balance[1]) + (held or {}).get(mid, 0))
     skill = task.required_skill or ""
     windows = execute(db, """SELECT a.*, ARRAY(SELECT skill_name FROM member_skills WHERE member_id=m.id) AS skills
         FROM member_availability a JOIN members m ON m.id=a.member_id
@@ -181,11 +201,11 @@ def compute(db, params, identifier, *, lock=False):
         plan = feasibility.estimate(quantity=int(row.quantity), materials={str(k):v for k,v in demands.items()},
             stock=stock, skill=skill, task=work,
             windows=[feasibility.Window(w.member_id,w.start_at,w.end_at,w.hours,frozenset(w.skills + [""]),True) for w in windows],
-            commitments=[feasibility.Commitment(w.member_id,w.starts_at,w.ends_at,w.assigned_hours) for w in jobs],
+            commitments=[feasibility.Commitment(w.member_id,w.starts_at,w.ends_at,w.assigned_hours) for w in jobs] + list(booked),
             now=row.as_of, deadline=row.due_at)
     except ValueError:
         fail(409, "invalid_capacity", "Confirmed work windows or existing allocations require review.")
-    return row, result, plan, demands
+    return result, plan, demands
 
 
 def evaluation(row, quote, plan):
@@ -203,8 +223,40 @@ def evaluation(row, quote, plan):
 
 @router.post("/orders/{identifier}/evaluate")
 def evaluate_order(identifier: str, data=Depends(tenant)):
-    row, quote, plan, _ = compute(*data, identifier)
-    return evaluation(row, quote, plan)
+    db, params = data
+    rows = execute(db, """SELECT o.current_version,o.due_at,o.status,now() AS as_of,
+               i.product_version_id,i.quantity,i.offered_unit_price,v.packaging_per_unit,v.overhead_per_unit,
+               v.overhead_per_order,v.target_margin,v.pricing_method,v.finished_unit,p.name
+        FROM orders o JOIN order_items i ON i.order_id=o.id AND i.shg_id=o.shg_id
+        JOIN product_versions v ON v.id=i.product_version_id AND v.shg_id=o.shg_id
+        JOIN products p ON p.id=v.product_id AND p.shg_id=o.shg_id
+        WHERE o.shg_id=:shg AND o.order_no=:identifier ORDER BY i.is_legacy_line DESC,i.id""",
+        {**params, "identifier": identifier}).mappings().all()
+    if not rows:
+        fail(404, "order_not_found", "Order not found.")
+    if rows[0]["status"] not in {"draft", "checked"}:
+        fail(409, "draft_required", "Only drafts may be evaluated.")
+    held = defaultdict(Decimal)
+    booked = []
+    results = []
+    for record in rows:
+        row = SimpleNamespace(**record)
+        quote, plan, demands = compute_line(db, params, row, held, booked)
+        results.append(evaluation(row, quote, plan))
+        for material, demand in demands.items():
+            held[material] += demand * row.quantity
+        booked.extend(feasibility.Commitment(slot.member_id, slot.start, slot.end,
+                                             feasibility.duration_hours(slot.start,slot.end))
+                      for slot in plan.suggestions)
+    if len(results) == 1:
+        return results[0]
+    feasible = all(entry["feasible"] for entry in results)
+    return {"revision": rows[0]["current_version"], "feasible": feasible,
+            "assessment": "candidate_schedule" if feasible else "no_schedule_found",
+            "assumptions": ["A draft estimates verified stock and confirmed work without booking resources.",
+                            "A failed scheduling attempt does not prove infeasibility."],
+            "limitingResources": list(dict.fromkeys(limit for entry in results for limit in entry["limitingResources"])),
+            "suggestions": [], "items": [entry["items"][0] for entry in results]}
 
 
 @router.post("/orders/{identifier}/confirm")
@@ -392,5 +444,36 @@ def report_disruption(body: Disruption, key: Key, actor=Depends(coordinator), da
             {**params,"oid":order.id})
     response = {"id": str(disruption_id)}
     record(db, meta, order.id, response)
+    db.commit()
+    return response
+
+
+class CompensationProposal(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
+    payMethod: Literal["unit", "hour", "task", "agreed"]
+    rate: Annotated[str, StringConstraints(pattern=r"^[0-9]{1,8}(\.[0-9]{1,4})?$")]
+
+
+@router.post("/work/allocations/{allocation_id}/compensation-proposals", status_code=201)
+def propose_compensation(allocation_id: int, body: CompensationProposal, key: Key,
+                         actor=Depends(coordinator), data=Depends(tenant)):
+    db, params = data
+    if not body.reason.strip():
+        fail(422, "reason_required", "Give a reason for the proposed compensation correction.")
+    existing, meta = replay(db, params, actor, "api_compensation_proposal", key, [allocation_id, body.model_dump()])
+    if existing:
+        return existing["response"]
+    allocation = execute(db, """SELECT id,order_id,member_id FROM work_allocations
+        WHERE shg_id=:shg AND id=:allocation""", {**params, "allocation":allocation_id}).one_or_none()
+    if allocation is None:
+        fail(404, "allocation_not_found", "Work allocation not found.")
+    proposal = execute(db, """
+        INSERT INTO allocation_compensation_proposals(shg_id,allocation_id,member_id,proposed_by,
+                                                      reason,proposed_method,proposed_rate)
+        VALUES(:shg,:allocation,:member,:actor,:reason,:method,:rate) RETURNING id
+    """, {**meta, "allocation":allocation_id, "member":allocation.member_id,
+           "reason":body.reason.strip(), "method":body.payMethod, "rate":Decimal(body.rate)}).scalar_one()
+    response = {"id":proposal, "status":"pending_member_consent"}
+    record(db, meta, allocation.order_id, response)
     db.commit()
     return response

@@ -25,7 +25,7 @@ def lookup(sessions, email):
     with sessions() as db:
         row = db.execute(text("""
             SELECT id, shg_id, full_name, password_hash, role, archived_at
-            FROM users WHERE lower(email) = :email
+            FROM public.yf20_auth_account(:email)
         """), {"email": email}).one_or_none()
     if row:
         return Account(Coordinator(row.id, row.shg_id, row.full_name),
@@ -41,6 +41,7 @@ def coordinator(request: Request, credentials: HTTPAuthorizationCredentials | No
 
 
 def profile(db, actor):
+    db.execute(text("SELECT set_config('yuktiflow.shg_id', :shg, true)"), {"shg": str(actor.shg_id)})
     row = db.execute(text("""
         SELECT u.full_name, s.name FROM users u JOIN shgs s ON s.id = u.shg_id
         WHERE u.id = :user AND u.shg_id = :shg AND u.role = 'coordinator' AND u.archived_at IS NULL
