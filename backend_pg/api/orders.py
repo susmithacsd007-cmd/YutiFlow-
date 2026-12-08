@@ -3,20 +3,19 @@ from collections import defaultdict
 from datetime import date, datetime, time
 from decimal import Decimal, ROUND_CEILING
 from types import SimpleNamespace
-import hashlib
 import json
 from typing import Annotated, Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header
-from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from backend_pg.api.prototype import coordinator, fail, order_rows, tenant
 from backend_pg.engines import feasibility, pricing
+from backend_pg.services.operations import record, replay
 
 router = APIRouter()
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)]
@@ -48,25 +47,6 @@ def execute(db, sql, params):
     return db.execute(text(sql), params)
 
 
-def replay(db, params, actor, action, key, payload):
-    scope = f"yukti:order:{actor.shg_id}:{actor.user_id}:{action}:{key}"
-    execute(db, "SELECT pg_advisory_xact_lock(hashtextextended(:scope,0))", {"scope": scope})
-    signature = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
-    metadata = {**params, "actor": actor.user_id, "action": action, "key": key}
-    existing = execute(db, """SELECT new_values FROM audit_events WHERE shg_id=:shg
-                       AND actor_id=:actor AND action=:action AND new_values->>'key'=:key""", metadata).scalar_one_or_none()
-    if existing and existing["signature"] != signature:
-        fail(409, "idempotency_conflict", "This request key was already used for different input.")
-    return existing, {**metadata, "signature": signature}
-
-
-def record(db, params, row, response):
-    snapshot = json.dumps({"key": params["key"], "signature": params["signature"], "response": jsonable_encoder(response)})
-    execute(db, """INSERT INTO audit_events(shg_id,actor_id,order_id,action,entity_type,new_values)
-                   VALUES (:shg,:actor,:id,:action,'order',CAST(:snapshot AS jsonb))""",
-            {**params, "id": row, "snapshot": snapshot})
-
-
 def draft_values(db, params, body):
     due = datetime.combine(body.deadline, time(17), tzinfo=ZoneInfo("Asia/Kolkata"))
     now = execute(db, "SELECT now()", {}).scalar_one()
@@ -81,7 +61,7 @@ def draft_line(db, params, item):
                           ON a.id=v.variant_id AND a.shg_id=v.shg_id
                           JOIN products p ON p.id=v.product_id AND p.shg_id=v.shg_id
                           WHERE v.shg_id=:shg AND v.id=:version AND a.id=:variant
-                          AND v.finished_unit=:unit AND v.status='published' AND a.is_active
+                          AND v.finished_unit=:unit AND v.status='published' AND v.planning IS NULL AND a.is_active
                           AND v.archived_at IS NULL AND p.archived_at IS NULL""",
                       {**params, "version": int(item.versionId), "variant": int(item.variantId), "unit": item.unit}).scalar_one_or_none()
     if not version:
@@ -145,7 +125,7 @@ def edit_order(identifier: str, body: EditDraft, key: Key, actor=Depends(coordin
 
 
 def compute(db, params, identifier, *, lock=False):
-    sql = """SELECT o.*, v.packaging_per_unit, v.overhead_per_unit, v.overhead_per_order,
+    sql = """SELECT o.*, v.planning, v.packaging_per_unit, v.overhead_per_unit, v.overhead_per_order,
                      v.target_margin, v.pricing_method, v.finished_unit, p.name, now() AS as_of
              FROM orders o JOIN product_versions v ON v.id=o.product_version_id AND v.shg_id=o.shg_id
              JOIN products p ON p.id=v.product_id AND p.shg_id=v.shg_id
@@ -165,6 +145,8 @@ def compute(db, params, identifier, *, lock=False):
 
 
 def compute_line(db, params, row, held=None, booked=()):
+    if row.planning is not None:
+        fail(422, "b3_profile_not_enabled", "This profile requires the new order pricing workflow.")
     order_params = {**params, "version": row.product_version_id, "due": row.due_at}
     bom = execute(db, """SELECT b.* FROM bom_items b WHERE shg_id=:shg AND product_version_id=:version""",
                   order_params).all()
@@ -224,7 +206,7 @@ def evaluation(row, quote, plan):
 @router.post("/orders/{identifier}/evaluate")
 def evaluate_order(identifier: str, data=Depends(tenant)):
     db, params = data
-    rows = execute(db, """SELECT o.current_version,o.due_at,o.status,now() AS as_of,
+    rows = execute(db, """SELECT o.current_version,o.due_at,o.status,now() AS as_of,v.planning,
                i.product_version_id,i.quantity,i.offered_unit_price,v.packaging_per_unit,v.overhead_per_unit,
                v.overhead_per_order,v.target_margin,v.pricing_method,v.finished_unit,p.name
         FROM orders o JOIN order_items i ON i.order_id=o.id AND i.shg_id=o.shg_id
@@ -313,7 +295,8 @@ def rows(data, sql, **extra):
 
 @router.get("/members")
 def members(data=Depends(tenant)):
-    return rows(data, """SELECT id,name,work_mode AS "workMode",phone IS NOT NULL AS "hasPhone"
+    return rows(data, """SELECT id,name,work_mode AS "workMode",phone IS NOT NULL AS "hasPhone",
+                         preferred_language AS "preferredLanguage"
                          FROM members WHERE shg_id=:shg AND archived_at IS NULL ORDER BY id""")
 
 
@@ -476,4 +459,129 @@ def propose_compensation(allocation_id: int, body: CompensationProposal, key: Ke
     response = {"id":proposal, "status":"pending_member_consent"}
     record(db, meta, allocation.order_id, response)
     db.commit()
+    return response
+
+class CancelOrder(BaseModel):
+    revision: int = Field(strict=True, ge=1)
+    reason: str = Field(min_length=1,max_length=500)
+
+
+class OrderLotActivity(BaseModel):
+    reservationId: int = Field(strict=True,gt=0)
+    lotId: int = Field(strict=True,gt=0)
+    kind: Literal["consume","damage"]
+    quantity: Annotated[str, StringConstraints(pattern=r"^[0-9]{1,10}(\.[0-9]{1,4})?$")]
+    eventKey: str = Field(min_length=8,max_length=128)
+    reason: str = Field(min_length=1,max_length=500)
+
+
+@router.post("/orders/{identifier}/cancel")
+def cancel_order(identifier: str, body: CancelOrder, key: Key, actor=Depends(coordinator), data=Depends(tenant)):
+    db,params=data
+    existing,meta=replay(db,params,actor,"api_order_cancel",key,[identifier,body.model_dump()])
+    if existing:
+        return existing["response"]
+    order_id=execute(db,"SELECT id FROM orders WHERE shg_id=:shg AND order_no=:identifier",
+                     {**params,"identifier":identifier}).scalar_one_or_none()
+    if order_id is None:
+        fail(404,"order_not_found","Order not found.")
+    try:
+        released=execute(db,"SELECT public.yf20_cancel_unstarted_order(:id,:revision,:reason)",
+                         {"id":order_id,"revision":body.revision,"reason":body.reason.strip()}).scalar_one()
+        response={"status":"cancelled","orderVersion":body.revision+1,"releasedReservationCount":released}
+        record(db,meta,order_id,response)
+        db.commit()
+    except DBAPIError as exc:
+        db.rollback()
+        if getattr(exc.orig,"sqlstate",None) in {"23514","P0001","40001","40P01"}:
+            fail(409,"cancellation_conflict","This order changed or has commitments that must be reconciled first.")
+        raise
+    return response
+
+
+@router.post("/orders/{identifier}/lot-activity",status_code=201)
+def record_lot_activity(identifier: str, body: OrderLotActivity, key: Key, actor=Depends(coordinator), data=Depends(tenant)):
+    db,params=data
+    existing,meta=replay(db,params,actor,"api_lot_activity",key,[identifier,body.model_dump()])
+    if existing:
+        return existing["response"]
+    order_id=execute(db,"SELECT id FROM orders WHERE shg_id=:shg AND order_no=:identifier",
+                     {**params,"identifier":identifier}).scalar_one_or_none()
+    if order_id is None:
+        fail(404,"order_not_found","Order not found.")
+    try:
+        event_id=execute(db,"SELECT public.yf20_order_lot_activity(:id,:reserve,:lot,:kind,:qty,:event,:reason)",
+                         {"id":order_id,"reserve":body.reservationId,"lot":body.lotId,"kind":body.kind,
+                          "qty":Decimal(body.quantity),"event":"api:"+body.eventKey,"reason":body.reason.strip()}).scalar_one()
+        response={"id":event_id}
+        record(db,meta,order_id,response)
+        db.commit()
+    except DBAPIError as exc:
+        db.rollback()
+        if getattr(exc.orig,"sqlstate",None) in {"23503","23505","23514","P0001","40001","40P01"}:
+            fail(409,"lot_activity_conflict","Verify this order's lot claim, quantity and event key.")
+        raise
+    return response
+
+class OrderLotClaim(BaseModel):
+    reservationId: int = Field(strict=True,gt=0)
+    lotId: int = Field(strict=True,gt=0)
+    quantity: Annotated[str, StringConstraints(pattern=r"^[0-9]{1,10}(\.[0-9]{1,4})?$")]
+
+
+@router.post("/orders/{identifier}/lot-claims",status_code=201)
+def claim_order_lot(identifier: str, body: OrderLotClaim, key: Key, actor=Depends(coordinator), data=Depends(tenant)):
+    db,params=data
+    existing,meta=replay(db,params,actor,"api_order_lot_claim",key,[identifier,body.model_dump()])
+    if existing:
+        return existing["response"]
+    order_id=execute(db,"SELECT id FROM orders WHERE shg_id=:shg AND order_no=:identifier",
+                     {**params,"identifier":identifier}).scalar_one_or_none()
+    if order_id is None:
+        fail(404,"order_not_found","Order not found.")
+    try:
+        execute(db,"SELECT public.yf20_claim_order_lot(:id,:reserve,:lot,:qty)",
+                {"id":order_id,"reserve":body.reservationId,"lot":body.lotId,"qty":Decimal(body.quantity)})
+        response={"reservationId":body.reservationId,"lotId":body.lotId,"quantity":body.quantity}
+        record(db,meta,order_id,response)
+        db.commit()
+    except DBAPIError as exc:
+        db.rollback()
+        if getattr(exc.orig,"sqlstate",None) in {"23503","23505","23514","P0001","40001","40P01"}:
+            fail(409,"lot_claim_conflict","Verify available lot stock and this order's reservation.")
+        raise
+    return response
+
+class LotCustody(BaseModel):
+    sourceLocationId: int = Field(strict=True,gt=0)
+    destinationLocationId: int = Field(strict=True,gt=0)
+    action: Literal["transfer","handover","return"]
+    orderNo: str | None = Field(default=None,min_length=1,max_length=50)
+    reason: str = Field(min_length=1,max_length=500)
+
+
+@router.post("/inventory/lots/{lot_id}/custody")
+def move_lot(lot_id: int, body: LotCustody, key: Key, actor=Depends(coordinator), data=Depends(tenant)):
+    db,params=data
+    existing,meta=replay(db,params,actor,"api_lot_custody",key,[lot_id,body.model_dump()])
+    if existing:
+        return existing["response"]
+    order_id=None
+    if body.orderNo is not None:
+        order_id=execute(db,"SELECT id FROM orders WHERE shg_id=:shg AND order_no=:identifier",
+                         {**params,"identifier":body.orderNo}).scalar_one_or_none()
+        if order_id is None:
+            fail(404,"order_not_found","Order not found.")
+    try:
+        quantity=execute(db,"SELECT public.yf20_move_lot(:lot,:source,:destination,:action,:order,:reason)",
+                    {"lot":lot_id,"source":body.sourceLocationId,"destination":body.destinationLocationId,
+                     "action":body.action,"order":order_id,"reason":body.reason.strip()}).scalar_one()
+        response={"lotId":lot_id,"locationId":body.destinationLocationId,"quantity":str(quantity)}
+        record(db,meta,order_id,response)
+        db.commit()
+    except DBAPIError as exc:
+        db.rollback()
+        if getattr(exc.orig,"sqlstate",None) in {"23503","23514","P0001","40001","40P01"}:
+            fail(409,"lot_custody_conflict","Verify custody, available stock and the order allocation.")
+        raise
     return response

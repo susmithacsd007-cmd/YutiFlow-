@@ -1,12 +1,13 @@
 import os
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.engine import URL, make_url
 
 
 class Settings(BaseModel):
     cors_origins: tuple[str, ...]
+    session_ttl_seconds: int = Field(default=3600, ge=1, le=86400)
 
     @classmethod
     def load(cls):
@@ -17,7 +18,10 @@ class Settings(BaseModel):
             if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username
                     or parsed.path or parsed.query or parsed.fragment or "*" in origin):
                 raise ValueError("CORS requires an explicit HTTP(S) origin without a path.")
-        return cls(cors_origins=origins)
+        try:
+            return cls(cors_origins=origins, session_ttl_seconds=os.getenv("YUKTIFLOW_SESSION_TTL_SECONDS", "3600"))
+        except ValidationError:
+            raise ValueError("YUKTIFLOW_SESSION_TTL_SECONDS must be an integer from 1 to 86400.") from None
 
 
 def postgres_url(value: str) -> URL:

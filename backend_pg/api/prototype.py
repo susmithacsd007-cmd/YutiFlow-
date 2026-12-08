@@ -25,14 +25,14 @@ def lookup(sessions, email):
     with sessions() as db:
         row = db.execute(text("""
             SELECT id, shg_id, full_name, password_hash, role, archived_at
-            FROM public.yf20_auth_account(:email)
+            FROM public.yf23_auth_account(:email)
         """), {"email": email}).one_or_none()
     if row:
-        return Account(Coordinator(row.id, row.shg_id, row.full_name),
+        return Account(Coordinator(row.id, row.shg_id, row.full_name, row.role),
                        row.password_hash, row.role, row.archived_at is None)
 
 
-def coordinator(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+def authenticated(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
     auth = request.app.state.auth
     actor = auth.current_user(credentials.credentials) if credentials and auth else None
     if actor is None:
@@ -40,12 +40,19 @@ def coordinator(request: Request, credentials: HTTPAuthorizationCredentials | No
     return actor
 
 
+def coordinator(actor: Coordinator = Depends(authenticated)):
+    if actor.role != "coordinator":
+        fail(403, "coordinator_required", "This operation requires a coordinator.")
+    return actor
+
+
 def profile(db, actor):
     db.execute(text("SELECT set_config('yuktiflow.shg_id', :shg, true)"), {"shg": str(actor.shg_id)})
+    db.execute(text("SELECT set_config('yuktiflow.actor_id', :actor, true)"), {"actor": str(actor.user_id)})
     row = db.execute(text("""
         SELECT u.full_name, s.name FROM users u JOIN shgs s ON s.id = u.shg_id
-        WHERE u.id = :user AND u.shg_id = :shg AND u.role = 'coordinator' AND u.archived_at IS NULL
-    """), {"user": actor.user_id, "shg": actor.shg_id}).one_or_none()
+        WHERE u.id = :user AND u.shg_id = :shg AND u.role = :role AND u.archived_at IS NULL
+    """), {"user": actor.user_id, "shg": actor.shg_id, "role": actor.role}).one_or_none()
     if row is None:
         fail(401, "authentication_required", "This coordinator is no longer active.")
     return {"name": row.full_name, "group": row.name}
@@ -53,8 +60,11 @@ def profile(db, actor):
 
 def tenant(request: Request, actor: Coordinator = Depends(coordinator)):
     with session_factory(request)() as db:
-        profile(db, actor)
-        yield db, {"shg": actor.shg_id}
+        try:
+            profile(db, actor)
+            yield db, {"shg": actor.shg_id}
+        finally:
+            db.rollback()
 
 
 class Login(BaseModel):
@@ -75,12 +85,16 @@ def login(payload: Login, request: Request):
         fail(429, "rate_limited", "Too many sign-in attempts. Try again later.")
     except SessionCapacityReached:
         fail(503, "session_capacity", "Sign-in capacity is temporarily unavailable.")
-    with sessions() as db:
-        return {"token": token, "coordinator": profile(db, auth.current_user(token))}
+    try:
+        with sessions() as db:
+            return {"token": token, "coordinator": profile(db, auth.current_user(token))}
+    except Exception:
+        auth.logout(token)
+        raise
 
 
 @router.get("/auth/me")
-def me(request: Request, actor: Coordinator = Depends(coordinator)):
+def me(request: Request, actor: Coordinator = Depends(authenticated)):
     with session_factory(request)() as db:
         return profile(db, actor)
 
@@ -155,7 +169,7 @@ def catalog(data=Depends(tenant)):
         SELECT p.name, a.id AS variant_id, a.variant_name, v.id AS version_id, v.version_no, v.finished_unit
         FROM products p JOIN product_variants a ON a.product_id=p.id AND a.shg_id=p.shg_id
         JOIN product_versions v ON v.variant_id=a.id AND v.shg_id=a.shg_id
-        WHERE p.shg_id=:shg AND p.archived_at IS NULL AND a.is_active AND v.status='published'
+        WHERE p.shg_id=:shg AND p.archived_at IS NULL AND a.is_active AND v.status='published' AND v.planning IS NULL
         ORDER BY p.id, a.id, v.version_no
     """), params)
     result = {}

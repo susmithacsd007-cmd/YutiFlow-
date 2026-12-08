@@ -1,0 +1,89 @@
+# YuktiFlow 2.0 backend implementation checklist
+
+Baseline: PostgreSQL 16, Alembic revision 021. Work in backend_pg with explicit transactions and bound parameters. Use disposable databases for development tests. The active database requires its own credentials, backup, restore rehearsal and migration approval.
+
+## Delivery order
+
+Prioritize one synthetic, authenticated single-item order from catalogue setup through evaluation, verified stock and capacity commitment, production, dispatch and collectively approved payment. Add daily participation and the settings needed by that flow first. Expand multi-item and recovery after their release gates pass. Keep SQLite as a separate demo.
+
+| Module | Access paths and implementation | Acceptance gate |
+| --- | --- | --- |
+| 1. Identity, onboarding and Settings | Reuse tenant login, SHG profile and settings revisions. Add scoped write paths with the onboarding feature. Retain an adaptive, resumable questionnaire and editable canonical settings. | Resume across requests, reject another tenant's draft, preserve revision history. |
+| 2. Workers and availability | Authorize member and skill management, assisted no-phone registration and daily Join/Not Join. Use global worker identity and membership via narrow operations. Check Busy across SHGs without disclosing other tenant details. | Concurrent daily Join yields one winner and tests confirm withdrawal and existing commitments follow approved policy. |
+| 3. Stakeholders | Use order customer fields for the first flow. Add authorized lookup/write paths to the typed directory when supplier or buyer management is needed. | Reject foreign tenant or incorrect stakeholder kind. |
+| 4. Manufacturing | Enable scoped catalogue and variant writes, publish immutable manufacturing versions and preserve rate history. Reuse price engine components and implement reviewed BOM, unit conversion, yield and Decimal price formulas. | Authorized create/edit/publish, foreign ID denial and known yield, wastage and rounding cases. |
+| 5. Inventory | Reuse lot and reservation views and restricted claim, activity and custody functions. Define eligible stock from received quantity and movements; distinguish pending receipts from stock. | Competing claims, replay, damage, release, supported transfer and rollback preserve balances. |
+| 6. Order and feasibility | Pin quote to exact item and manufacturing revision. Use confirmed capacity, precedence, material time windows, equipment and handover deadlines. Authoritative lock/revalidate/commit service controls confirmation. | Below-floor reason and acknowledgment, stale quote, concurrent oversubscription and final-line rollback. Retain multi-item guard until verified. |
+| 7. Production and quality | Add narrow report, collection, inspection and dispatch paths. Use accepted inspection as the authority for new output and avoid counting historical production twice. | Report before inspection, bounded handover, rework genealogy, expiry and reserved-stock dispatch. |
+| 8. Cash and obligations | Use verified cash entries, payout transactions and cash views with exact Decimal arithmetic. Add intraday working-capital checks, evidence identity and lock ordering. | Opening balance, late receipts, duplicates, reversals and concurrent obligations. |
+| 9. Earnings and corrections | Use verified earnings and locked compensation terms, enforce private statements. Verify member consent and exact collective decision before any signed adjustment. | Privacy, accepted-work evidence, historical incomplete-evidence rejection and single posting under payout-cap locks. |
+| 10. Collective approvals and payouts | Use approved policy, voter eligibility and votes, approved items and verified payment history. Apply group-approved policies only. | Reject early, duplicate or excessive payout. Test rollback, partial payment and reversal. |
+| 11. Recovery, events and audit | Use actor-scoped evidence and idempotent event/outbox delivery. Add deterministic recovery with shared resource locks, canonical state and complete consent. Later integrations use short-lived run-scoped tokens with audience, tenant and allowed-action claims and separate human approval. | Stale, incomplete, foreign or duplicate evidence fails. Atomic apply and rollback pass before enabling execution. |
+
+See the [schema and formula context](../database-reference/YUKTIFLOW_BACKEND_CONTEXT.md) and [transaction contracts](../database-reference/YuktiFlow-Backend-Transaction-Requirements.md). Pair grants or migrations with each specific service. Do not infer unresolved voting, compensation or profit distribution policy from synthetic fixtures.
+
+## Foundation runtime
+
+Configure DATABASE_URL with a login that inherits the pre-existing yukti_runtime group, has active row security and has no elevated database role. Supply credentials via the deployment secret mechanism. For remote PostgreSQL use a verified TLS connection. Run the current in-process bearer sessions and rate limits in one worker behind HTTPS. Multi-worker deployment requires shared revocation and rate-limit state. Unauthenticated readiness checks database availability without exposing tenant rows.
+
+## B0 local startup and specification precedence
+
+Use the Consolidated Design Review sections 4–14 as the master module requirements, sections 16–17 as the math baseline, section 18 for backend service contracts and section 19 for future Lyzr interfaces. Proposed mechanisms and unresolved policies need explicit decisions before use. The verified revision 021 SQL defines the physical schema. Adapt architecture to the existing modules.
+
+The corrected Mathematical Decision Engine PDF supersedes earlier formulas. Future engines use explicitly conservative planning yield. Expected yield is informational, each BOM line needs a waste basis, and a feasibility verdict requires an independently checked schedule. Chronological cash and the approved-profit/cash cap remain distinct from recognized revenue. The supplied reference Python and tests illustrate earlier formulas and require alignment to the corrected PDF before integration. Existing prototype engines have not been promoted to the E1–E10 implementation.
+
+From the workspace root, use an authorized restricted login on a disposable or approved development database at revision 021.
+
+~~~powershell
+python -m pip install -r backend_pg/requirements.txt
+$env:DATABASE_URL = Read-Host 'Restricted PostgreSQL connection URL' -MaskInput
+python -m uvicorn backend_pg.main:app --host 127.0.0.1 --port 8001
+~~~
+
+Use the example environment file for variable names. YUKTIFLOW_CORS_ORIGINS accepts explicit origins. YUKTIFLOW_SESSION_TTL_SECONDS defaults to 3600 and is validated at startup. Use one worker with the current in-process sessions and rate limits. Secrets stay outside the repository. Use verified TLS for remote database connections.
+
+Foundation endpoints are GET /health, GET /ready, POST /api/v1/auth/login, GET /api/v1/auth/me and POST /api/v1/auth/logout. Existing prototype business routes remain registered. The deployment operator verifies the Alembic head separately because the runtime role does not need access to migration metadata.
+
+Folder map: backend_pg/main.py mounts api; core handles configuration, request IDs, errors and session primitives; db owns SQLAlchemy sessions and runtime role checks; services houses auth, readiness and shared operation evidence; schemas and models contain current mappings; engines contains independently testable prototype functions; migrations and tests retain the existing database history and verification.
+
+B1 starts with tenant-scoped onboarding and editable Settings. Add only the grants and migrations that B1 tests demonstrate are needed. Keep multi-item confirmation, compensation posting and recovery execution subject to their existing gates.
+
+## B1 implementation
+
+B1 adds invite-owned onboarding and coordinator-scoped Settings. Use an authorized operator shell to issue an invitation with `python -m backend_pg.issue_onboarding_invite`. It prompts for the operator database URL with hidden input and issues one 24-hour bearer secret. Pass it privately to the intended coordinator. The FastAPI runtime login cannot create invitations or read the invitation table. The operator identity is separate from the API runtime.
+
+- Use the invite as a bearer token for POST /api/v1/onboarding/sessions, GET /api/v1/onboarding/session, PUT /api/v1/onboarding/session/answers, GET /api/v1/onboarding/session/review and POST /api/v1/onboarding/session/confirm. The session exposes its revision, branch, missing fields and next question. Save partial answers with the observed revision. Confirmation requires explicit review and coordinator credentials. Repeating confirmation for the same email and revision returns the original SHG, with no changes to the account.
+- Sign in through the existing coordinator endpoint after confirmation. GET /api/v1/shg and GET /api/v1/settings derive the tenant from authenticated identity. PUT /api/v1/settings accepts the current revision plus permitted profile and operating fields. A stale revision returns 409. Onboarding financial preferences are captured for later review. They never create or amend an approved financial policy.
+- Changed main.py and added api/onboarding.py, schemas/onboarding.py, issue_onboarding_invite.py and tests/test_onboarding_postgresql.py. Migration yf20_022_shg_onboarding adds one timestamp, narrowly granted functions and scoped history read permission. Existing Settings history triggers record the authorized actor on changes. Initial history predates account creation within the same atomic transaction, so its actor remains null and the onboarding audit event identifies the coordinator.
+- Limitations: invitation issuance is operator-assisted and possession of the unexpired secret is the pre-SHG ownership proof. Delivery must use a trusted private channel. Questionnaire version 1 is supported. Viewer settings access remains disabled under the existing coordinator-only API. Facilities and equipment answers are preferences for future modules. No real database deployment was performed.
+
+B2 begins authorized member setup, accessibility and daily availability. Reuse the scoped runtime mechanisms, test no-phone registration and cross-SHG denial, and add narrow worker identity and daily participation operations. Keep allocation and unapproved availability policy outside that step.
+
+Verification: 24 tests passed against disposable PostgreSQL 16 at revision 022, including three B1 acceptance tests and 21 B0 regressions. Covered branch selection, saved response isolation, missing/invalid answers, confirmation retry and concurrent duplicate prevention, rollback after account creation conflict, Settings history and audit attribution, and denial of direct runtime writes and unauthorized policy edits. Python compilation also passed.
+
+## B2 implementation
+
+Revision yf20_023_workforce adds scoped member profile fields and a daily block flag for unresolved obligations. Existing members, skills, workers, memberships, participation and allocations remain authoritative. The existing global partial unique JOIN index remains in force. The service locks verified worker identity before recording daily participation and checks existing obligations before releasing a commitment. The allocation guard rejects new or expanded work on a withdrawn, blocked or cross-SHG Busy day. It preserves accepted work and agreed rates.
+
+- Use the existing GET /api/v1/members and the new POST /members, GET or PUT /members/{id}, PUT /members/{id}/status and POST /members/{id}/skills. Select an existing skill name or enter a custom name. Case-insensitive repeats return the existing member skill.
+- Use PUT /members/{id}/participation with work_date, state, confirmed_minutes for JOIN, source and evidence. Coordinators can record explicit assisted evidence. Direct capture requires an authenticated account explicitly linked to that active, verified member. Viewer accounts with that link can sign in and submit for themselves, while coordinator operations remain forbidden. GET /members/{id}/busy exposes a boolean only. Pending is unknown. A refused change that would release accepted work records an affected-order disruption and blocks new work while retaining obligations.
+- GET /workforce/availability and GET /workforce/capacity expose daily scoped data. The pure engine computes per-worker indivisible-unit upper bounds, allows an explicit validated speed factor at the pure-function boundary, and never treats aggregate capacity as an order feasibility verdict. The API uses factor 1 until validated speed data is introduced. Cross-day commitments conservatively subtract the full allocation minutes on each overlapping day.
+- Operator setup remains necessary for explicit verified linking. After the group has verified worker identity under its agreed process, an authorized operator links the member to the correct existing global worker, or creates a new worker when warranted, using worker_memberships with the same-SHG verifier. The runtime cannot create or merge global worker identities or assign login accounts. Creating a phone-free member profile requires neither a login nor a verified link. Unverified profiles cannot reserve a global worker day. No phone verification or identity exception policy was added.
+- Files changed: main.py, api/prototype.py, api/orders.py, core/security.py and services/auth.py. Added api/workforce.py, engines/workforce.py, migration yf20_023_workforce and workforce API and engine tests. Upgrade a disposable copy before running this build because authentication uses the new narrow lookup.
+
+B3 starts authorized product catalogue, variants and immutable manufacturing profile publishing. Use verified units and version-bound definitions. Apply the corrected BOM yield and waste-basis rules when introducing the relevant engine. Keep order allocation, full scheduling and Lyzr outside B3 unless separately authorized.
+
+Verification: 29 tests passed on a fresh disposable PostgreSQL 16 clone upgraded from revision 022 to 023, including five B2 tests and 24 B0/B1 regressions. The workforce tests exercised direct and assisted evidence, no-phone member profiles, cross-SHG denial, confidential Busy responses, simultaneous JOIN, retained work and pay with disruption evidence, and indivisible-unit capacity. No active database changes were made.
+
+## B3 implementation
+
+Revision yf20_024_manufacturing reuses products, variants, manufacturing versions, BOM, tasks and quality checks. It adds planning inputs and draft revisions to manufacturing versions, declared waste and unit snapshots to BOM lines, and proposed pay and equipment requirements to tasks. Narrow runtime grants support catalogue writes and existing audit and default variant triggers. Publication and draft edits lock the version and preserve published children. Proposal rates remain separate from established pay fields and approved financial policies.
+
+- /api/v1/catalog provides product CRUD without deletion, catalogue category assignment and scoped category rename, variant attributes and activation, profile version listing, draft replacement, validation, publishing and estimates. Categories are derived from the category labels on actual products. No empty category registry or duplicate SHG Settings copy was introduced. Variant custom attributes are stored on the variant. Equipment requirements are documented per stage and do not book equipment.
+- Drafts specify saleable output unit, conservative and expected yield inputs, cost assumptions, materials with input units, per-unit or per-batch basis, stage sequence and optional predecessor, active/passive time, quality rules and proposed rate basis. Publication validates complete input and requires an active stage and a quality check. A new version is required to change BOM, standard times, quality requirements or proposed pay after publication.
+- The deterministic manufacturing engine converts compatible units, preserves lot-independent BOM requirements, budgets rework separately, estimates five proposed pay bases, and separates break-even floor from target price. Floor and target use upward currency rounding. Quotes emit exact decimal strings, label expected yield informational, and identify missing data. Rates, yield and prices are estimates. The legacy order path is gated from using B3 planning profiles until its corrected integration is implemented.
+- Changed api/orders.py, api/prototype.py and main.py. Added api/manufacturing.py, schemas/manufacturing.py, engines/manufacturing.py, two B3 test files and migration yf20_024_manufacturing. No new tables or active database changes.
+
+B4 should implement inventory and procurement around existing material, lot, movement, reservation and custody records. Use the B3 material stock-unit quantities and original cost-unit snapshots. Verify eligible stock by location and demand time and distinguish expected receipts from verified stock. Test partial receipts, expiry, loss, location transfer, idempotency and competing claims. Keep order confirmation and full scheduling for their own stage.
+
+Verification: 33 tests passed on a fresh disposable PostgreSQL 16 clone at revision 024, covering four B3 tests and 29 B0–B2 regressions. The existing legacy order-flow regression initially caught a missing planning column in the locked confirmation read. After correcting it, that separate test passed. The B3 integration test was also rerun successfully with an explicit assertion that the legacy endpoint rejects B3 planning profiles. Unit registry and reusable typed attribute-set editing are outside this implementation. Existing stock-unit labels are authoritative and known metric units can be converted exactly.

@@ -1,4 +1,4 @@
-"""Authentication rules independent of the unverified PostgreSQL users schema."""
+"""Coordinator credential verification and session lifecycle."""
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import secrets
@@ -24,7 +24,7 @@ class Account:
 
 
 class CoordinatorAuth:
-    """A database-backed lookup can be supplied after catalog verification."""
+    """Verify accounts from the injected restricted lookup."""
 
     def __init__(self, lookup: Callable[[str], Account | None], sessions: Sessions, limits: AttemptLimits):
         self._lookup = lookup
@@ -39,7 +39,7 @@ class CoordinatorAuth:
         if not self._limits.allow(address, email):
             raise LoginRateLimited
         account = self._lookup(email)
-        eligible = account is not None and account.active and account.role == "coordinator"
+        eligible = account is not None and account.active and account.role in {"coordinator", "viewer"} and account.role == account.actor.role
         supported = eligible and account.password_hash.startswith("stage07-pbkdf2$")
         stored = account.password_hash if supported else self._dummy_hash
         if not verify_password(password, stored) or not supported:
@@ -51,3 +51,4 @@ class CoordinatorAuth:
 
     def logout(self, token: str) -> None:
         self._sessions.revoke(token)
+

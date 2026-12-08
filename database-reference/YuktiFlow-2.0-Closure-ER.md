@@ -19,3 +19,7 @@ erDiagram
 Lot activity retains a same-SHG composite relationship to reservation and lot. A release posts zero physical movements. A consume or damage event posts one matching negative ledger entry. A compensation proposal references the same allocation/member/SHG and stays inert. The verified entitlement view joins only approved payout transactions to matching earning and member and deducts exact reversals.
 
 [Observed PostgreSQL DDL](postgresql-stage1-closure-verified.sql)
+
+## Revisions 013–014
+
+No entities or foreign keys changed. The [transaction ER and acceptance notes](YuktiFlow-2.0-Outstanding-Transactions.md) describe custody auditing and the atomic relationship between cancellation and closing reservations.

@@ -15,6 +15,7 @@ class Coordinator:
     user_id: int
     shg_id: int
     name: str
+    role: str = "coordinator"
 
 
 class Sessions:

@@ -5,7 +5,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
-from backend_pg.core.config import postgres_url
+from backend_pg.core.config import Settings, postgres_url
 from backend_pg.main import create_app
 from backend_pg.schemas.status import Readiness
 from backend_pg.services.readiness import UnsupportedVersion
@@ -44,6 +44,15 @@ class FoundationTests(unittest.TestCase):
                 self.assertNotIn("sensitive details", result.text)
             with patch("backend_pg.api.status.probe", return_value=Readiness(serverVersion="stub", hasShgRecords=True)):
                 self.assertEqual(client.get("/ready").json()["engine"], "postgresql")
+
+    def test_session_lifetime_environment_is_validated(self):
+        with patch.dict(os.environ, {"YUKTIFLOW_SESSION_TTL_SECONDS": "120"}):
+            self.assertEqual(Settings.load().session_ttl_seconds, 120)
+        for invalid in ("0", "86401", "unexpected-value"):
+            with patch.dict(os.environ, {"YUKTIFLOW_SESSION_TTL_SECONDS": invalid}):
+                with self.assertRaises(ValueError) as failure:
+                    Settings.load()
+                self.assertNotIn("unexpected-value", str(failure.exception))
 
     def test_frontend_cors(self):
         with self.client() as client:
