@@ -104,3 +104,4 @@ def upgrade():
 
 def downgrade():
     raise RuntimeError("Use forward recovery to preserve member response evidence")
+

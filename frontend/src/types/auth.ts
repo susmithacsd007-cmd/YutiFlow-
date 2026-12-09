@@ -14,3 +14,4 @@ export interface AuthClient {
   signIn(credentials: Credentials): Promise<Coordinator>;
   signOut(): Promise<void>;
 }
+
