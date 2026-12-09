@@ -105,7 +105,7 @@ def edit_order(identifier: str, body: EditDraft, key: Key, actor=Depends(coordin
     if existing:
         return existing["response"]
     row = execute(db, """SELECT id,status,current_version FROM orders
-        WHERE shg_id=:shg AND order_no=:identifier FOR UPDATE""", {**params, "identifier": identifier}).one_or_none()
+        WHERE shg_id=:shg AND order_no=:identifier AND planning_location_id IS NULL FOR UPDATE""", {**params, "identifier": identifier}).one_or_none()
     if row is None:
         fail(404, "order_not_found", "Order not found.")
     if row.status not in {"draft","checked"} or row.current_version != body.revision:

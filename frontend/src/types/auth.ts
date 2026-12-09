@@ -1,6 +1,7 @@
 export interface Coordinator {
   name: string;
   group: string;
+  role?: "coordinator" | "viewer";
 }
 
 export interface Credentials {

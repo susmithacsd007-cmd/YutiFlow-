@@ -36,8 +36,8 @@ export default function Login({ onSignIn, sessionNotice }: { onSignIn: (coordina
       </div>
       <Card className="login-card">
         <div className="spread"><LanguagePicker /></div>
-        <h1>{t("Coordinator sign in")}</h1>
-        <p>{t("Open the YuktiFlow workspace.")}</p>
+        <h1>{t(isLive ? "Sign in" : "Coordinator sign in")}</h1>
+        <p>{t(isLive ? "Use your coordinator or linked member account." : "Open the YuktiFlow workspace.")}</p>
         <form onSubmit={submit} className="login-form" aria-busy={busy}>
           <Field label={t("Email")} type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />
           <Field label={t("Password")} type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />

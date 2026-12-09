@@ -27,10 +27,10 @@ def replay(db, params, actor, action, key, payload):
     return existing, {**metadata, "signature": signature}
 
 
-def record(db, params, row, response):
+def record(db, params, row, response, *, entity='order'):
     snapshot = json.dumps({"key": params["key"], "signature": params["signature"], "response": jsonable_encoder(response)})
-    _execute(db, """INSERT INTO audit_events(shg_id,actor_id,order_id,action,entity_type,new_values)
-                   VALUES (:shg,:actor,:id,:action,'order',CAST(:snapshot AS jsonb))""",
-            {**params, "id": row, "snapshot": snapshot})
+    _execute(db, """INSERT INTO audit_events(shg_id,actor_id,order_id,action,entity_type,entity_id,new_values)
+                   VALUES (:shg,:actor,:order_id,:action,:entity,:id,CAST(:snapshot AS jsonb))""",
+            {**params, "id": row, "order_id": row if entity=="order" else None, "entity": entity, "snapshot": snapshot})
 
 

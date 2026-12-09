@@ -16,6 +16,7 @@ import OrderDetail from "./pages/OrderDetail";
 import EarningsPage from "./pages/Earnings";
 import YuktiAI from "./pages/YuktiAI";
 import Work from "./pages/Work";
+import MemberWork from "./pages/MemberWork";
 import { State } from "./components/ui";
 import type { Coordinator } from "./types/auth";
 
@@ -59,6 +60,11 @@ export default function App() {
   }
 
   if (coordinator === undefined) return <main className="main"><State kind="loading">Checking session…</State></main>;
+
+  if (coordinator?.role === "viewer") return <Routes>
+    <Route path="/my-work" element={<MemberWork member={coordinator} signOut={signOut} />} />
+    <Route path="*" element={<Navigate to="/my-work" replace />} />
+  </Routes>;
 
   return <Routes>
     <Route path="/register" element={isLive && !coordinator ? <Register /> : <Navigate to="/login" replace />} />

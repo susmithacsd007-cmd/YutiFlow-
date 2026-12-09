@@ -166,8 +166,14 @@ class DatabaseOnly(TestCase):
                       RAISE EXCEPTION 'Unreserved finished stock was dispatched';
                     EXCEPTION WHEN check_violation THEN NULL; END;
                     UPDATE order_item_deliveries SET acknowledged_at=now() WHERE id=shipment;
+                    PERFORM set_config('yuktiflow.shg_id',scope::text,true);
+                    PERFORM set_config('yuktiflow.actor_id',actor::text,true);
+                    PERFORM set_config('yuktiflow.test_location',location::text,true);
                   END $$;
                 """)
+                db.execute("SET LOCAL ROLE yukti_runtime")
+                self.assertEqual(db.execute("""SELECT physical,free FROM yf25_finished_available(
+                    current_setting('yuktiflow.test_location')::bigint,now())""").fetchall(),[(1,1)])
             finally:
                 db.rollback()
 

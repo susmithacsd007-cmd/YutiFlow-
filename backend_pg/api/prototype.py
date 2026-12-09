@@ -36,7 +36,7 @@ def authenticated(request: Request, credentials: HTTPAuthorizationCredentials | 
     auth = request.app.state.auth
     actor = auth.current_user(credentials.credentials) if credentials and auth else None
     if actor is None:
-        fail(401, "authentication_required", "Sign in as a coordinator.")
+        fail(401, "authentication_required", "Sign in to YuktiFlow.")
     return actor
 
 
@@ -54,8 +54,8 @@ def profile(db, actor):
         WHERE u.id = :user AND u.shg_id = :shg AND u.role = :role AND u.archived_at IS NULL
     """), {"user": actor.user_id, "shg": actor.shg_id, "role": actor.role}).one_or_none()
     if row is None:
-        fail(401, "authentication_required", "This coordinator is no longer active.")
-    return {"name": row.full_name, "group": row.name}
+        fail(401, "authentication_required", "This account is no longer active.")
+    return {"name": row.full_name, "group": row.name, "role": actor.role}
 
 
 def tenant(request: Request, actor: Coordinator = Depends(coordinator)):
@@ -80,7 +80,7 @@ def login(payload: Login, request: Request):
         token = auth.login(payload.email, payload.password,
                            address=request.client.host if request.client else "unknown")
     except InvalidCredentials:
-        fail(401, "invalid_credentials", "Incorrect coordinator email or password.")
+        fail(401, "invalid_credentials", "Incorrect email or password.")
     except LoginRateLimited:
         fail(429, "rate_limited", "Too many sign-in attempts. Try again later.")
     except SessionCapacityReached:

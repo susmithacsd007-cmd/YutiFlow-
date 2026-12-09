@@ -105,7 +105,9 @@ def get_profile(data=Depends(tenant)):
 @router.get("/settings")
 def get_settings(data=Depends(tenant)):
     db, params = data
-    return dict(db.execute(text(SETTINGS_SQL), params).mappings().one())
+    result = dict(db.execute(text(SETTINGS_SQL), params).mappings().one())
+    result["facility_management_path"] = "/api/v1/inventory/locations"
+    return result
 
 
 @router.put("/settings")
