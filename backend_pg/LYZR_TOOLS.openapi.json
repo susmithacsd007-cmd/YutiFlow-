@@ -1,0 +1,871 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "YuktiFlow agent tools",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/catalogue": {
+      "get": {
+        "summary": "Catalogue",
+        "operationId": "catalogue_catalogue_get",
+        "security": [
+          {
+            "AgentRunToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "after_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "default": 0,
+              "title": "After Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CatalogueEntry"
+                  },
+                  "title": "Response Catalogue Catalogue Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/catalogue/{version_id}": {
+      "get": {
+        "summary": "Profile Summary",
+        "operationId": "profile_summary_catalogue__version_id__get",
+        "security": [
+          {
+            "AgentRunToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "exclusiveMinimum": 0,
+              "title": "Version Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManufacturingProfile"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/fair-price": {
+      "post": {
+        "summary": "Price",
+        "operationId": "price_fair_price_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FairPrice"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AgentRunToken": []
+          }
+        ]
+      }
+    },
+    "/orders/{order_id}/feasibility": {
+      "post": {
+        "summary": "Feasibility",
+        "operationId": "feasibility_orders__order_id__feasibility_post",
+        "security": [
+          {
+            "AgentRunToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "exclusiveMinimum": 0,
+              "title": "Order Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeasibilityInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Feasibility"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/{order_id}/progress": {
+      "get": {
+        "summary": "Progress",
+        "operationId": "progress_orders__order_id__progress_get",
+        "security": [
+          {
+            "AgentRunToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "exclusiveMinimum": 0,
+              "title": "Order Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Progress"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/{order_id}/recovery-preview": {
+      "post": {
+        "summary": "Recovery Preview",
+        "operationId": "recovery_preview_orders__order_id__recovery_preview_post",
+        "security": [
+          {
+            "AgentRunToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 9223372036854775807,
+              "exclusiveMinimum": 0,
+              "title": "Order Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoveryInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CatalogueEntry": {
+        "properties": {
+          "product_id": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Product Id"
+          },
+          "product": {
+            "type": "string",
+            "title": "Product"
+          },
+          "variant_id": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Variant Id"
+          },
+          "variant": {
+            "type": "string",
+            "title": "Variant"
+          },
+          "version_id": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Version Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "product_id",
+          "product",
+          "variant_id",
+          "variant",
+          "version_id",
+          "version",
+          "unit"
+        ],
+        "title": "CatalogueEntry"
+      },
+      "FairPrice": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ESTIMATE",
+            "title": "Status"
+          },
+          "total_cost": {
+            "type": "string",
+            "title": "Total Cost"
+          },
+          "minimum_price": {
+            "type": "string",
+            "title": "Minimum Price"
+          },
+          "target_price": {
+            "type": "string",
+            "title": "Target Price"
+          },
+          "below_floor": {
+            "type": "boolean",
+            "title": "Below Floor"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "total_cost",
+          "minimum_price",
+          "target_price",
+          "below_floor"
+        ],
+        "title": "FairPrice"
+      },
+      "Feasibility": {
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "PROVEN_FEASIBLE",
+              "PROVEN_INFEASIBLE",
+              "CONDITIONALLY_FEASIBLE",
+              "INSUFFICIENT_DATA",
+              "UNKNOWN"
+            ],
+            "title": "Verdict"
+          },
+          "estimated_completion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Completion"
+          },
+          "estimated_cash_required": {
+            "type": "string",
+            "title": "Estimated Cash Required"
+          },
+          "binding": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Binding"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "verdict",
+          "estimated_completion",
+          "estimated_cash_required",
+          "binding",
+          "missing"
+        ],
+        "title": "Feasibility"
+      },
+      "FeasibilityInput": {
+        "properties": {
+          "quote_revision": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Quote Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "quote_revision"
+        ],
+        "title": "FeasibilityInput"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ItemProgress": {
+        "properties": {
+          "order_item_id": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Order Item Id"
+          },
+          "planned": {
+            "type": "string",
+            "title": "Planned"
+          },
+          "reported": {
+            "type": "string",
+            "title": "Reported"
+          },
+          "collected": {
+            "type": "string",
+            "title": "Collected"
+          },
+          "accepted": {
+            "type": "string",
+            "title": "Accepted"
+          },
+          "rejected": {
+            "type": "string",
+            "title": "Rejected"
+          },
+          "rework_pending": {
+            "type": "string",
+            "title": "Rework Pending"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "order_item_id",
+          "planned",
+          "reported",
+          "collected",
+          "accepted",
+          "rejected",
+          "rework_pending"
+        ],
+        "title": "ItemProgress"
+      },
+      "ManufacturingProfile": {
+        "properties": {
+          "version_id": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Version Id"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageSummary"
+            },
+            "type": "array",
+            "title": "Stages"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version_id",
+          "unit",
+          "stages"
+        ],
+        "title": "ManufacturingProfile"
+      },
+      "PriceInput": {
+        "properties": {
+          "version_id": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Version Id"
+          },
+          "quantity": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Quantity"
+          },
+          "offered": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Offered"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version_id",
+          "quantity",
+          "offered"
+        ],
+        "title": "PriceInput"
+      },
+      "Progress": {
+        "properties": {
+          "order_id": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Order Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemProgress"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "risks": {
+            "items": {
+              "$ref": "#/components/schemas/RiskSummary"
+            },
+            "type": "array",
+            "title": "Risks"
+          },
+          "missing_risk_evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Risk Evidence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "order_id",
+          "items",
+          "risks",
+          "missing_risk_evidence"
+        ],
+        "title": "Progress"
+      },
+      "RecoveryInput": {
+        "properties": {
+          "allocation_id": {
+            "type": "integer",
+            "maximum": 9.223372036854776e+18,
+            "exclusiveMinimum": 0.0,
+            "title": "Allocation Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "allocation_id"
+        ],
+        "title": "RecoveryInput"
+      },
+      "RecoveryOption": {
+        "properties": {
+          "option": {
+            "type": "integer",
+            "title": "Option"
+          },
+          "feasibility": {
+            "type": "string",
+            "enum": [
+              "feasible",
+              "conditional",
+              "infeasible"
+            ],
+            "title": "Feasibility"
+          },
+          "completion": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Completion"
+          },
+          "quantity": {
+            "type": "string",
+            "title": "Quantity"
+          },
+          "additional_cost": {
+            "type": "string",
+            "title": "Additional Cost"
+          },
+          "deadline_impact_seconds": {
+            "type": "string",
+            "title": "Deadline Impact Seconds"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "option",
+          "feasibility",
+          "completion",
+          "quantity",
+          "additional_cost",
+          "deadline_impact_seconds",
+          "reason"
+        ],
+        "title": "RecoveryOption"
+      },
+      "RecoveryPreview": {
+        "properties": {
+          "preview_only": {
+            "type": "boolean",
+            "const": true,
+            "title": "Preview Only"
+          },
+          "remaining": {
+            "type": "string",
+            "title": "Remaining"
+          },
+          "alternatives": {
+            "items": {
+              "$ref": "#/components/schemas/RecoveryOption"
+            },
+            "type": "array",
+            "title": "Alternatives"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "preview_only",
+          "remaining",
+          "alternatives",
+          "reason"
+        ],
+        "title": "RecoveryPreview"
+      },
+      "RiskSummary": {
+        "properties": {
+          "cause": {
+            "type": "string",
+            "title": "Cause"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "warning"
+            ],
+            "title": "Severity"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "allocation_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9.223372036854776e+18,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocation Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "cause",
+          "severity",
+          "reason"
+        ],
+        "title": "RiskSummary"
+      },
+      "StageSummary": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "active",
+              "passive"
+            ],
+            "title": "Kind"
+          },
+          "required_skill": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Skill"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "required_skill"
+        ],
+        "title": "StageSummary"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    },
+    "securitySchemes": {
+      "AgentRunToken": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "/api/v1/agent-tools"
+    }
+  ]
+}

@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend_pg.api.status import router
+from backend_pg.api import agent_tools
 from backend_pg.api import initial_pay, inventory, manufacturing, member_work, onboarding, orders, payouts, planned_orders, production, prototype, recovery, workforce
 from backend_pg.core.config import Settings
 from backend_pg.core.http import register_error_handlers, request_id_middleware
@@ -28,6 +29,7 @@ def create_app():
 
     app = FastAPI(title="YuktiFlow PostgreSQL foundation", lifespan=lifespan)
     app.state.sessions = sessions
+    app.state.tool_sessions = Sessions(lifetime=agent_tools.TOOL_TTL, capacity=128)
     app.state.auth = CoordinatorAuth(lambda email: prototype.lookup(sessions, email),
                                      Sessions(lifetime=settings.session_ttl_seconds), AttemptLimits()) if sessions else None
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins),
@@ -49,6 +51,8 @@ def create_app():
     app.include_router(production.router, prefix="/api/v1")
     app.include_router(payouts.router, prefix="/api/v1")
     app.include_router(recovery.router, prefix="/api/v1")
+    app.include_router(agent_tools.access, prefix="/api/v1")
+    app.include_router(agent_tools.tools, prefix="/api/v1/agent-tools")
     return app
 
 

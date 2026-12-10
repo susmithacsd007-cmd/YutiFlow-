@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 
 from backend_pg.main import create_app
+from backend_pg.core.security import Sessions
 from stage07_auth import password_hash
 
 
@@ -325,12 +326,25 @@ class ManufacturingPostgreSQL(TestCase):
             assessed=write("POST",simple_order_path+"/evaluations",{"quote_revision":1},"b53-simple-eval",201)
             self.assertEqual(assessed["snapshot"]["verdict"],"PROVEN_FEASIBLE")
             confirm_body={"evaluation_revision":assessed["revision"],"fingerprint":assessed["snapshot"]["fingerprint"]}
-            def confirm_request(_):
-                return write("POST",simple_order_path+"/confirm",confirm_body,"b53-simple-confirm",200)
+            rival=write("POST",planned,{**order_body,"items":[{**ready_item,"version_id":simple["id"]}]},
+                        "b10-rival-order",201)
+            rival_path=f"{planned}/{rival['id']}"
+            write("POST",rival_path+"/quotes",{"revision":1},"b10-rival-quote",201)
+            rival_eval=write("POST",rival_path+"/evaluations",{"quote_revision":1},"b10-rival-eval",201)
+            attempts=[(simple_order,simple_order_path,confirm_body,"b53-simple-confirm"),
+                      (rival,rival_path,{"evaluation_revision":rival_eval["revision"],
+                        "fingerprint":rival_eval["snapshot"]["fingerprint"]},"b10-rival-confirm")]
+            def confirm_request(entry):
+                _,path,body,key=entry
+                return client.post(path+"/confirm",headers={**headers,"Idempotency-Key":key},json=body)
             with ThreadPoolExecutor(max_workers=2) as pool:
-                confirmation, duplicate = list(pool.map(confirm_request,range(2)))
-            self.assertEqual(confirmation,duplicate)
-            self.assertEqual(write("POST",simple_order_path+"/confirm",confirm_body,"b53-simple-confirm",200),confirmation)
+                responses = list(pool.map(confirm_request,attempts))
+            self.assertCountEqual([response.status_code for response in responses],[200,409])
+            winner=next(i for i,response in enumerate(responses) if response.status_code==200)
+            confirmation=responses[winner].json()
+            simple_order,simple_order_path,confirm_body,confirm_key=attempts[winner]
+            self.assertEqual(write("POST",simple_order_path+"/confirm",confirm_body,confirm_key,200),confirmation)
+            self.assertEqual(check(client.get(attempts[1-winner][1],headers=headers))["status"],"draft")
             offer=confirmation["offer_id"]
             competing=write("POST",planned,{**order_body,"items":[{**ready_item,"version_id":simple["id"]}]},
                             "b53-competing-order",201)
@@ -470,8 +484,30 @@ class ManufacturingPostgreSQL(TestCase):
             recovery_order_path=f"{planned}/{recovery_order['id']}"
             write("POST",recovery_order_path+"/quotes",{"revision":1},"b8-quote",201)
             recovery_eval=write("POST",recovery_order_path+"/evaluations",{"quote_revision":1},"b8-evaluate",201)
+            clock=[1000]
+            app.state.tool_sessions=Sessions(lifetime=300,clock=lambda:clock[0])
+            def tool_login(coordinator_headers,tools):
+                token=check(client.post("/api/v1/agent-access/token",headers=coordinator_headers,json={"tools":tools}))
+                return {"Authorization":"Bearer "+token["access_token"]}
+            methods=tool_login(headers,["catalogue","fair_price","feasibility"])
+            gateway="/api/v1/agent-tools"
+            catalogue=check(client.get(gateway+"/catalogue",headers=methods))
+            self.assertIn(simple["id"],[row["version_id"] for row in catalogue])
+            self.assertEqual(check(client.get(gateway+f"/catalogue/{simple['id']}",headers=methods))["stages"][0]["name"],"Stitch")
+            self.assertGreater(Decimal(check(client.post(gateway+"/fair-price",headers=methods,
+                json={"version_id":simple["id"],"quantity":3,"offered":"100"}))["minimum_price"]),0)
+            self.assertEqual(check(client.post(gateway+f"/orders/{recovery_order['id']}/feasibility",headers=methods,
+                json={"quote_revision":1}))["verdict"],"PROVEN_FEASIBLE")
             recovery_confirmed=write("POST",recovery_order_path+"/confirm",{"evaluation_revision":recovery_eval["revision"],
                 "fingerprint":recovery_eval["snapshot"]["fingerprint"]},"b8-confirm",200)
+            def recovery_materials():
+                with self.connect() as db:
+                    return db.execute("""SELECT r.id,c.lot_id,r.qty_reserved,c.remaining,b.balance
+                        FROM material_reservations r JOIN v_lot_claim_balance c ON c.reservation_id=r.id
+                        JOIN v_lot_balance b ON b.id=c.lot_id WHERE r.order_id=%s ORDER BY r.id,c.lot_id""",
+                        (recovery_order["id"],)).fetchall()
+            material_commitment=recovery_materials()
+            self.assertTrue(material_commitment)
             source=check(client.post(f"/api/v1/me/work-offers/{recovery_confirmed['offer_id']}/accept",headers=viewer))
             source_report_path=f"/api/v1/me/work/{source['allocation_id']}/production"
             def partial_source(key):
@@ -516,6 +552,39 @@ class ManufacturingPostgreSQL(TestCase):
             self.assertEqual(simulate()["alternatives"][0]["feasibility"],"infeasible")
             check(client.put(replacement_participation,headers=replacement_viewer,
                 json={**replacement_availability,"confirmed_minutes":480}))
+            agent=tool_login(headers,["progress","recovery_preview"])
+            foreign_agent=tool_login(foreign,["progress","recovery_preview"])
+            progress_tool=gateway+f"/orders/{recovery_order['id']}/progress"
+            preview_tool=gateway+f"/orders/{recovery_order['id']}/recovery-preview"
+            agent_risks=check(client.get(progress_tool,headers=agent))["risks"]
+            withdrawal=next(risk for risk in agent_risks if risk["cause"]=="member_unavailable")
+            self.assertEqual(withdrawal["allocation_id"],source["allocation_id"])
+            self.assertNotIn("member_id",withdrawal)
+            check(client.get(progress_tool,headers=foreign_agent),404)
+            check(client.get(progress_tool,headers=headers),401)
+            check(client.get(gateway+"/catalogue",headers=agent),403)
+            check(client.get("/api/v1/auth/me",headers=agent),401)
+            check(client.post("/api/v1/agent-access/token",headers=agent,json={"tools":["progress"]}),401)
+            check(client.post("/api/v1/agent-access/token",headers=headers,json={"tools":["execute"]}),422)
+            check(client.post(preview_tool,headers=agent,json={"allocation_id":0}),422)
+            check(client.post(preview_tool,headers=agent,json={"allocation_id":source["allocation_id"],"shg_id":shg}),422)
+            check(client.post(preview_tool,headers=foreign_agent,json={"allocation_id":source["allocation_id"]}),404)
+            def state_counts():
+                with self.connect() as db:
+                    return [db.execute(f"SELECT count(*) FROM {table} WHERE shg_id=%s",(shg,)).fetchone()[0]
+                            for table in ("recovery_plans","recovery_candidates","work_allocations","material_reservations",
+                                          "cash_commitments","business_events","audit_events")]
+            before=state_counts()
+            preview=check(client.post(preview_tool,headers=agent,json={"allocation_id":source["allocation_id"]}))
+            self.assertTrue(preview["preview_only"])
+            self.assertEqual(preview["alternatives"][0]["feasibility"],"feasible")
+            self.assertNotIn("member",preview["alternatives"][0])
+            self.assertEqual(state_counts(),before)
+            spec=check(client.get(gateway+"/openapi.json"))
+            self.assertEqual(len(spec["paths"]),6)
+            self.assertTrue(all("execute" not in path and "confirm" not in path for path in spec["paths"]))
+            clock[0]+=301
+            check(client.get(progress_tool,headers=agent),401)
             stale_candidate=simulate()["alternatives"][0]
             def candidate_path(candidate):
                 return f"/api/v1/me/recovery/candidates/{candidate['id']}"
@@ -555,16 +624,49 @@ class ManufacturingPostgreSQL(TestCase):
                 headers={**replacement_viewer,"Idempotency-Key":"b8-final-production"},
                 json={"batch_id":recovered["batch_id"],"mode":"complete"}),201)
             self.assertEqual(final_report["quantity"],2)
-            for output in (second_source,final_report):
+            recovered_earnings=[(original_earning,viewer,"12.00")]
+            for output,owner,expected in ((second_source,viewer,"12.00"),(final_report,replacement_viewer,"24.00")):
                 physical=write("POST",f"/api/v1/production/reports/{output['id']}/collections",
                     {"quantity":output["quantity"]},f"b8-collect-{output['id']}",201)
-                write("POST",f"/api/v1/production/collections/{physical['id']}/inspections",
+                verified_inspection=write("POST",f"/api/v1/production/collections/{physical['id']}/inspections",
                     {"accepted":output["quantity"],"rejected":0,"rework":0},f"b8-inspect-{output['id']}",201)
+                posted=check(client.post(f"/api/v1/earnings/inspections/{verified_inspection['id']}/verify",headers=headers))
+                recovered_earnings.append((posted,owner,expected))
             self.assertEqual(check(client.get(recovery_progress,headers=headers))["items"][0]["accepted"],4)
             self.assertEqual(check(client.post(original_verify,headers=headers)),original_earning)
+            self.assertEqual(recovery_materials(),material_commitment)
+            before_cash={}
             with self.connect() as db:
-                self.assertEqual(db.execute("SELECT count(*) FROM material_reservations WHERE order_id=%s",
-                    (recovery_order["id"],)).fetchone()[0],1)
+                before_cash=dict(zip(("recorded","available"),db.execute(
+                    "SELECT recorded_cash,available_cash FROM v_cash_available WHERE shg_id=%s",(shg,)).fetchone()))
+            recovered_payments=[]
+            for earning_info,owner,amount in recovered_earnings:
+                proposed=check(client.post("/api/v1/payouts/proposals",headers=headers,json={**earning_info,"policy_version":1}))
+                self.assertEqual(Decimal(str(proposed["amount"])),Decimal(amount))
+                prop=proposed["proposal_id"]
+                for voter_headers in (viewer,other_viewer):
+                    check(client.post(f"/api/v1/me/payouts/proposals/{prop}/vote",headers=voter_headers,json={"approves":True}))
+                check(client.post(f"/api/v1/payouts/proposals/{prop}/approve",headers=headers,json=resolution))
+                payment_body={"amount":amount,"method":"upi","reference":f"Synthetic recovered payment {prop}"}
+                payment_url=f"/api/v1/payouts/items/{proposed['item_id']}/payments"
+                paid=write("POST",payment_url,payment_body,f"b10-recovery-payment-{prop}",200)
+                self.assertEqual(write("POST",payment_url,payment_body,f"b10-recovery-payment-{prop}",200),paid)
+                recovered_payments.append((paid["payment_id"],owner))
+            for payment_id,owner in recovered_payments:
+                statement=check(client.get("/api/v1/me/earnings",headers=owner))
+                self.assertIn(payment_id,[payment["id"] for payment in statement["payments"]])
+                self.assertEqual(Decimal(statement["outstanding"]),0)
+            original_statement=check(client.get("/api/v1/me/earnings",headers=viewer))
+            replacement_statement=check(client.get("/api/v1/me/earnings",headers=replacement_viewer))
+            self.assertEqual(Decimal(original_statement["paid"]),36)
+            self.assertEqual(Decimal(replacement_statement["paid"]),24)
+            self.assertFalse({p["id"] for p in original_statement["payments"]} &
+                             {p["id"] for p in replacement_statement["payments"]})
+            with self.connect() as db:
+                recorded,available=db.execute("SELECT recorded_cash,available_cash FROM v_cash_available WHERE shg_id=%s",
+                    (shg,)).fetchone()
+                self.assertEqual(recorded,before_cash["recorded"]-48)
+                self.assertEqual(available,before_cash["available"],"Payouts must draw from the order funding hold once")
             second_earning=check(client.post(f"/api/v1/earnings/inspections/{reinspected['id']}/verify",headers=headers))
             second_payout=check(client.post("/api/v1/payouts/proposals",headers=headers,
                 json={**second_earning,"policy_version":1}))
@@ -576,7 +678,10 @@ class ManufacturingPostgreSQL(TestCase):
                 db.execute("""INSERT INTO cash_commitments(shg_id,amount,recorded_by,evidence_ref)
                     SELECT shg_id,available_cash,%s,'Synthetic competing cash commitment'
                     FROM v_cash_available WHERE shg_id=%s""",(actor,shg))
-            check(client.post(f"/api/v1/payouts/proposals/{second_id}/approve",headers=headers,json=resolution),409)
+            check(client.post(f"/api/v1/payouts/proposals/{second_id}/approve",headers=headers,json=resolution))
+            with self.connect() as db:
+                self.assertEqual(db.execute("SELECT available_cash FROM v_cash_available WHERE shg_id=%s",
+                    (shg,)).fetchone()[0],0)
 
             check(client.post(f"/api/v1/inventory/lots/{opening['lot_id']}/adjustments",
                 headers={**headers,"Idempotency-Key":"synthetic-b5-correction"},
