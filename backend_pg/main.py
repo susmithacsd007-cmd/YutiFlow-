@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend_pg.api.status import router
-from backend_pg.api import inventory, manufacturing, member_work, onboarding, orders, planned_orders, prototype, workforce
+from backend_pg.api import initial_pay, inventory, manufacturing, member_work, onboarding, orders, payouts, planned_orders, production, prototype, recovery, workforce
 from backend_pg.core.config import Settings
 from backend_pg.core.http import register_error_handlers, request_id_middleware
 from backend_pg.core.security import AttemptLimits, Sessions
@@ -45,6 +45,10 @@ def create_app():
     app.include_router(inventory.router, prefix="/api/v1")
     app.include_router(planned_orders.router, prefix="/api/v1")
     app.include_router(member_work.router, prefix="/api/v1")
+    app.include_router(initial_pay.router, prefix="/api/v1")
+    app.include_router(production.router, prefix="/api/v1")
+    app.include_router(payouts.router, prefix="/api/v1")
+    app.include_router(recovery.router, prefix="/api/v1")
     return app
 
 

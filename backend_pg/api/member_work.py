@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from backend_pg.api.prototype import authenticated, fail, profile, session_factory, tenant
 from backend_pg.engines.pricing import nonnegative
@@ -88,5 +89,40 @@ def respond(allocation_id:int,body:Response,db=Depends(member_transaction)):
 def assisted(member_id:int,allocation_id:int,body:AssistedResponse,data=Depends(tenant)):
     db,_=data
     result=save_response(db,allocation_id,member_id,body.decision,body.evidence)
+    db.commit()
+    return result
+
+
+class OfferEvidence(BaseModel):
+    evidence: Annotated[str,StringConstraints(strip_whitespace=True,min_length=1,max_length=500)]
+
+
+def accept_piece_offer(db,offer,member=None,evidence=None):
+    try:
+        result=db.execute(text("SELECT yf35_accept(:offer,:member,:evidence)"),
+            {"offer":offer,"member":member,"evidence":evidence}).scalar_one()
+    except DBAPIError as exc:
+        if getattr(exc.orig,"sqlstate",None) in {"P0001","23514","40001","40P01"}:
+            fail(409,"offer_conflict","The offered capacity is no longer available.")
+        raise
+    if result is None:
+        fail(404,"offer_not_found","Work offer not found.")
+    return result
+
+
+@router.post("/me/work-offers/{offer}/accept")
+def direct_offer(offer:int,db=Depends(member_transaction)):
+    return accept_piece_offer(db,offer)
+
+
+@router.get("/me/work-offers")
+def my_offers(db=Depends(member_transaction)):
+    return list(db.execute(text("SELECT * FROM yf35_my_offers()")).scalars())
+
+
+@router.post("/members/{member}/work-offers/{offer}/accept")
+def assisted_offer(member:int,offer:int,body:OfferEvidence,data=Depends(tenant)):
+    db,_=data
+    result=accept_piece_offer(db,offer,member,body.evidence)
     db.commit()
     return result

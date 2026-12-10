@@ -5,9 +5,10 @@ from decimal import Decimal
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from backend_pg.api.inventory import decimal_json, location
 from backend_pg.api.manufacturing import calculated, stored_profile
@@ -233,11 +234,15 @@ class Confirmation(Input):
 
 
 @router.post("/{order_id}/confirm")
-def confirm(order_id:int,body:Confirmation,data=Depends(tenant)):
+def confirm(order_id:int,body:Confirmation,actor=Depends(coordinator),data=Depends(tenant),
+            key:Annotated[str|None,Header(alias="Idempotency-Key",min_length=8,max_length=128)]=None):
     from backend_pg.services.order_evaluation import assess
 
     db,scope=data
     params={**scope,"id":order_id}
+    prior,meta=replay(db,scope,actor,"b5.confirm",key or body.fingerprint,[order_id,body.model_dump()])
+    if prior:
+        return prior["response"]
     order=header(db,params,lock=True)
     evaluated=run(db,"""SELECT order_version,snapshot FROM order_quote_revisions
         WHERE order_id=:id AND shg_id=:shg AND revision=:revision AND snapshot->>'status'='EVALUATION'""",
@@ -258,6 +263,24 @@ def confirm(order_id:int,body:Confirmation,data=Depends(tenant)):
     if any(line["finished_stock_units"] and not line["finished_goods_cost_known"] for line in lines):
         fail(409,"finished_cost_policy_required","Approved finished-stock cost evidence is required to check the minimum selling price.")
     if any((line["production_estimate"] or {}).get("below_floor") for line in lines):
-        fail(409,"pricing_exception_policy_required","The offered price is below the floor and no applicable approved exception is recorded.")
-    fail(409,"initial_compensation_approval_required",
-         "Binding production work requires an approved initial compensation policy and decision. Payout and post-agreement correction approvals cannot authorize it.")
+        fail(409,"pricing_exception_policy_required","Below-floor confirmations are disabled.")
+    scheduled_tasks = {int(slot["stage"].split(":")[1]) for slot in current["schedule"]
+                       if slot["member"] is not None}
+    approved_tasks = set(run(db, "SELECT task_id FROM yf31_list_pay() WHERE approved_at IS NOT NULL", {}).scalars())
+    if scheduled_tasks - approved_tasks:
+        fail(409,"initial_compensation_approval_required",
+             "Every assigned production task needs collectively approved compensation terms.")
+    try:
+        offer=run(db,"SELECT yf35_confirm(:id,:revision,:fingerprint)",
+                  {**params,"revision":body.evaluation_revision,"fingerprint":body.fingerprint}).scalar_one()
+        if offer is None:
+            fail(409,"atomic_commitment_not_enabled","Only a single-item, single-stage piece-work order is supported.")
+        response={"id":order_id,"status":"confirmed","offer_id":offer}
+        record(db,meta,order_id,response)
+        db.commit()
+        return response
+    except DBAPIError as exc:
+        db.rollback()
+        if getattr(exc.orig,"sqlstate",None) in {"P3001","P0001","23505","23514","40001","40P01"}:
+            fail(409,"commitment_conflict","Resources changed. Evaluate the order again.")
+        raise

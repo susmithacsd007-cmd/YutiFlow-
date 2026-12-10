@@ -97,7 +97,9 @@ def construct(stages, windows, occupied, earliest, deadline):
                     choices.append(Slot(stage.key,start,end,window.member,window.day))
             if not choices:
                 return None
-            slot = min(choices,key=lambda candidate:(candidate.ends,candidate.member,candidate.day))
+            slot = min(choices,key=lambda candidate:(candidate.ends,
+                sum((end-start for start,end in booked.get(candidate.member, ())),timedelta()),
+                candidate.member,candidate.day))
             key=(slot.member,slot.day)
             used[key]=used.get(key,timedelta())+stage.duration
             booked.setdefault(slot.member,[]).append((slot.starts,slot.ends))

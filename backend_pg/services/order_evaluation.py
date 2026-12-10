@@ -13,7 +13,7 @@ from backend_pg.api.inventory import balance_for, decimal_json
 from backend_pg.api.manufacturing import stored_profile
 from backend_pg.api.prototype import fail
 from backend_pg.engines.commitment_plan import commitment_plan
-from backend_pg.engines.manufacturing import ceil_count
+from backend_pg.engines.manufacturing import ceil_count, stage_earnings
 from backend_pg.engines.schedule import Stage, Window, cash_trough, construct
 
 
@@ -24,6 +24,10 @@ def read(db, sql, params):
 def duration(hours):
     micros=int((hours*Decimal(3600000000)).to_integral_value(rounding=ROUND_CEILING))
     return timedelta(microseconds=micros)
+
+
+def minutes(value):
+    return Decimal(value // timedelta(microseconds=1)) / Decimal(60_000_000)
 
 
 def assess(db,scope,order,quote,quote_revision):
@@ -43,6 +47,7 @@ def assess(db,scope,order,quote,quote_revision):
     binding=[]
     cash_need=Decimal(0)
     stage_modes={}
+    stage_details={}
     for line in quote["lines"]:
         profile=stored_profile(db,{**scope,"version":line["product_version_id"]})
         profiles.append(profile)
@@ -73,6 +78,15 @@ def assess(db,scope,order,quote,quote_revision):
             stages.append(Stage(task_key,last,duration(hours),duration(task["min_lag_hours"]),
                                 task["kind"]=="active",task["required_skill"]))
             stage_modes[task_key]=profile["planning"]["work_mode"]
+            if task["kind"]=="active":
+                pay=task["proposed_pay"]
+                stage_details[task_key]={
+                    "required_skill":task["required_skill"],
+                    "assigned_quantity":count,
+                    "estimated_earnings":stage_earnings(Decimal(pay["rate"]),pay["basis"],
+                        pay.get("piece_basis"),count,quantity,hours,ceil_count(Decimal(count)/profile["batch_size"]),
+                        pay.get("paid_days")),
+                }
             last=task_key
     # Require raw stock to be eligible both now and through the planning horizon.
     materials=[]
@@ -128,12 +142,14 @@ def assess(db,scope,order,quote,quote_revision):
     from zoneinfo import ZoneInfo
     tz=ZoneInfo(zone)
     usable=[]
+    committed_minutes={}
     for w in windows:
         if w["work_mode"] not in allowed[mode]:
             continue
         committed=sum((c["assigned_hours"] for c in commitments if c["member_id"]==w["member_id"]
                        and c["starts_at"].astimezone(tz).date()<=w["work_date"]<=c["ends_at"].astimezone(tz).date()),
                       Decimal(0))
+        committed_minutes[(w["member_id"],str(w["work_date"]))]=committed*60
         usable.append(Window(w["member_id"],str(w["work_date"]),w["start_at"],min(w["end_at"],w["start_at"]+duration(w["hours"])),
             max(timedelta(),timedelta(minutes=w["confirmed_minutes"])-duration(committed)),frozenset(w["skills"])))
     funds=read(db,"SELECT * FROM yf27_cash_input()",{})[0] if stages else {}
@@ -167,10 +183,24 @@ def assess(db,scope,order,quote,quote_revision):
         binding.append("lot_quantity_precision_or_coverage")
     state["commitment_preview"]=commitments_preview
     fingerprint=sha256(json.dumps(state,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    reasons={}
+    scheduled=defaultdict(timedelta)
+    for slot in slots or []:
+        if slot.member is None:
+            continue
+        window=next(w for w in usable if w.member==slot.member and w.day==slot.day
+                    and w.starts<=slot.starts and w.ends>=slot.ends)
+        key=(slot.member,slot.day)
+        elapsed=slot.ends-slot.starts
+        scheduled[key]+=elapsed
+        reasons[slot.stage]={**stage_details[slot.stage],"confirmed_window_start":window.starts,
+            "confirmed_window_end":window.ends,"existing_work_minutes":committed_minutes[key],
+            "remaining_daily_minutes":minutes(window.daily_budget-scheduled[key]),
+            "assigned_minutes":minutes(elapsed),"earnings_status":"ESTIMATE_FROM_PROPOSED_RATE"}
     return decimal_json({"schema_version":1,"status":"EVALUATION","verdict":verdict,"quote_revision":quote_revision,
         "fingerprint":fingerprint,"resource_snapshot":state,"as_of":now,"binding":binding,"missing":missing,
         "material_requirements":materials,"estimated_cash_required":cash_need,"cash_trough":trough,
-        "schedule":[asdict(slot) for slot in slots or []],
+        "schedule":[asdict(slot) for slot in slots or []],"allocation_reasons":reasons,
         "estimated_completion":max((slot.ends for slot in slots),default=now) if slots is not None else None,
         "assumptions":["Whole stages only; sequence follows published stage order",
             "Requires materials at the start and eligible through the deadline",

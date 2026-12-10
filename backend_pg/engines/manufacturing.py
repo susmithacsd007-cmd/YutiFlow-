@@ -84,6 +84,12 @@ def fair_price(total, output, fee, method, target, offered):
             "margin":profit/revenue if revenue else None,"below_floor":offered<floor}
 
 
+def stage_earnings(rate, basis, piece_basis, starts, output, hours, batches, days):
+    multiplier = {"piece": starts if piece_basis == "starts" else output,
+                  "hour": hours, "batch": batches, "task": 1, "daily": days}[basis]
+    return nonnegative(rate) * multiplier
+
+
 def estimate(profile, bom, tasks, output, offered):
     required = ("planning_yield","first_pass_yield","rework_recovery","rework_cost_per_failure",
                 "fixed_overhead","variable_overhead","packaging","delivery","fee","pricing_method","target")
@@ -145,9 +151,8 @@ def estimate(profile, bom, tasks, output, offered):
             raise ValueError("Daily cost requires positive whole paid days.")
         duration_count = {"per_unit":count,"per_batch":batches,"fixed":1}[task["duration_basis"]]
         hours = nonnegative(task["hours"])*duration_count+nonnegative(task["setup_hours"])
-        multiplier = {"piece":count if task.get("piece_basis")=="starts" else output,
-                      "hour":hours,"batch":batches,"task":1,"daily":task.get("paid_days")}[task["pay_basis"]]
-        labour += nonnegative(task["rate"])*multiplier
+        labour += stage_earnings(task["rate"],basis,task.get("piece_basis"),count,output,
+                                hours,batches,task.get("paid_days"))
     material_cost = sum((line["cost"] for line in material),D(0))
     rework = count*(1-profile["first_pass_yield"])*nonnegative(profile["rework_cost_per_failure"])
     overhead = nonnegative(profile["fixed_overhead"])+count*nonnegative(profile["variable_overhead"])
