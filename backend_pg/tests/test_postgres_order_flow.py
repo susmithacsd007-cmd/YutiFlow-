@@ -2,13 +2,15 @@
 from datetime import date, timedelta
 import os
 from unittest import TestCase, skipUnless
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from backend_pg.main import create_app
 
 
-@skipUnless(os.getenv("YUKTI_DISPOSABLE_TEST") == "1", "Requires an explicitly disposable database")
+@skipUnless(os.getenv("YUKTI_DISPOSABLE_TEST") == "1" and os.getenv("YUKTI_RUNTIME_TEST_URL"),
+            "Requires an explicitly disposable database and restricted runtime login")
 class PostgreSQLOrderFlow(TestCase):
     def test_create_quote_confirm_and_allocate(self):
         def check(response, status=200):
@@ -16,7 +18,9 @@ class PostgreSQLOrderFlow(TestCase):
             return response.json()
 
         base = "/api/v1"
-        with TestClient(create_app()) as client:
+        with patch.dict(os.environ, {"DATABASE_URL":os.environ["YUKTI_RUNTIME_TEST_URL"]}):
+            app = create_app()
+        with TestClient(app) as client:
             check(client.get(base + "/ready"))
             check(client.get(base + "/orders"), 401)
             login = check(client.post(base + "/auth/login", json={

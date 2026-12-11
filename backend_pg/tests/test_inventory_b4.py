@@ -36,8 +36,9 @@ class InventoryB4(InventoryTransactions):
                 demand={"material_id":mat,"location_id":loc,"needed_at":(now+timedelta(days=1)).isoformat(),
                         "quantity":"100","unit":"kg"}
                 with self.db() as db:
-                    foreign=db.execute("""SELECT m.id FROM materials m JOIN users u ON u.shg_id<>m.shg_id
-                        WHERE u.email='coordinator@synthetic.invalid' ORDER BY m.id LIMIT 1""").fetchone()[0]
+                    foreign=db.execute("""INSERT INTO materials(shg_id,name,stock_unit)
+                        SELECT id,%s,'kg' FROM shgs WHERE registration_no='SYNTHETIC-ISOLATION-V1'
+                        RETURNING id""",(f"Synthetic foreign material {nonce}",)).fetchone()[0]
                 post("/availability",{**demand,"material_id":foreign},404)
                 result=post("/availability",demand,200)
                 self.assertEqual(float(result["conditional"]),100)

@@ -23,7 +23,8 @@ class Remediation(TestCase):
 
     def test_scope_clears_when_connection_is_reused(self):
         with self.connect() as db:
-            groups = [row[0] for row in db.execute("SELECT id FROM shgs ORDER BY id")]
+            groups = [row[0] for row in db.execute("""SELECT id FROM shgs
+                WHERE registration_no IN ('SYNTHETIC-DEMO-V1','SYNTHETIC-ISOLATION-V1') ORDER BY id""")]
             self.assertEqual(len(groups), 2)
             db.execute("SET ROLE yukti_runtime")
             try:

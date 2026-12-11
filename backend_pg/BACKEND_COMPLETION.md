@@ -1,24 +1,24 @@
 # YuktiFlow PostgreSQL backend readiness
 
-**Conditional GO for frontend integration of the supported MVP.** The authenticated order-to-payout test passed independently and in full discovery on disposable PostgreSQL 16. A withdrawal moved only two unreported units to the replacement. Both members earned and received ₹24 for two accepted units each. The batch and material-claim balances were preserved. Two distinct orders competed for the same resources. One confirmed and the other remained a draft.
+**GO to freeze the backend for frontend integration of the supported MVP.** The authenticated order-to-payout test passed independently and in full discovery on disposable PostgreSQL 16. A withdrawal moved only two unreported units to the replacement. Both members earned and received ₹24 for two accepted units each. The batch and material-claim balances were preserved. Two distinct orders competed for the same resources. One confirmed and the other remained a draft.
 
 Migration `yf20_039_reconcile_funding` transfers the funded portion of an approved piece payout from its existing order hold into payout obligations. Recording payment reduces recorded cash and the approved obligation once each. Unrelated expense commitments remain intact. The completed recovery order paid ₹48 without another reduction in free cash. Unspent order funding remains held under existing rules.
 
 ## Verification
 
 - `python -m unittest backend_pg.tests.test_manufacturing_postgresql -v` passed the complete authenticated journey.
-- `python -m unittest discover -s backend_pg/tests -v` collected 78 tests with 71 passes, 3 failures, 4 errors and no skips. API integration tests used restricted runtime credentials. Owner access was reserved for the fixture and database assertions. The legacy order test expected its runtime URL in `DATABASE_URL` and passed when rerun separately with that configuration.
+- `python -m unittest discover -s backend_pg/tests -v` passed all 78 tests on fresh disposable PostgreSQL 16.16 with zero failures, errors or skips. API integration tests used restricted runtime credentials. Owner access was used for fixture setup and database assertions. All seven previously non-passing cases were resolved through test-only corrections.
 - The active database was untouched. The Alembic head is `yf20_039_reconcile_funding`.
 
-| Non-passing discovery test | Observed result |
-| --- | --- |
-| `test_procurement_stock_and_idempotency` | The seed did not provide the foreign-SHG material expected by the fixture. |
-| `test_parent_backfill_and_actor_scope` | Its global role-assignment count assertion failed after earlier tests added accounts. |
-| `test_payout_requires_votes_limits_partial_payments_and_audits_reversals` | The shared fixture lacked available cash for its unrelated advance approval. |
-| `test_entitlement_view_reconciles_partial_payment_and_reversal` | The selected shared allocation had no reportable quantity remaining. |
-| `test_create_quote_confirm_and_allocate` | Discovery inherited the owner URL and readiness rejected it. The restricted-URL rerun passed. |
-| `test_simultaneous_cross_group_join_has_one_winner` | The first two users selected from the shared fixture belonged to one SHG. |
-| `test_scope_clears_when_connection_is_reused` | The test expected two SHGs after earlier cases had created twelve. |
+| Previously non-passing test | Classification | Fixture correction |
+| --- | --- | --- |
+| `test_procurement_stock_and_idempotency` | Shared fixture | Create the foreign material in the seeded isolation SHG. |
+| `test_parent_backfill_and_actor_scope` | Shared fixture | Verify the exact backfilled role of each seeded account. Retain cross-SHG recorder rejection. |
+| `test_payout_requires_votes_limits_partial_payments_and_audits_reversals` | Shared fixture | Use a dedicated funded SHG inside the rolled-back test. |
+| `test_entitlement_view_reconciles_partial_payment_and_reversal` | Shared fixture | Create an unused allocation and an explicit cash receipt inside the rolled-back test. |
+| `test_create_quote_confirm_and_allocate` | Test environment | Start the API using the restricted runtime URL. |
+| `test_simultaneous_cross_group_join_has_one_winner` | Shared fixture | Use one known actor from each seeded SHG. |
+| `test_scope_clears_when_connection_is_reused` | Shared fixture | Reuse one connection across the two known seeded tenants. |
 
 ## Supported MVP
 

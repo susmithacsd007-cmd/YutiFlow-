@@ -135,13 +135,26 @@ class StageOneClosure(TestCase):
     def test_entitlement_view_reconciles_partial_payment_and_reversal(self):
         with self.connect() as db:
             try:
-                shg,allocation,item,member,version,actor=db.execute("""
-                    SELECT a.shg_id,a.id,a.order_item_id,a.member_id,i.product_version_id,u.id
-                    FROM work_allocations a JOIN order_items i ON i.id=a.order_item_id
+                shg,order,item,task,version,actor=db.execute("""
+                    SELECT a.shg_id,a.order_id,a.order_item_id,a.task_id,a.product_version_id,u.id
+                    FROM work_allocations a JOIN orders o ON o.id=a.order_id
                     JOIN users u ON u.shg_id=a.shg_id AND u.email='coordinator@synthetic.invalid'
-                    WHERE NOT EXISTS(SELECT 1 FROM production_events p WHERE p.allocation_id=a.id)
-                    ORDER BY a.id DESC LIMIT 1
+                    WHERE o.order_no='DEMO-1' ORDER BY a.id LIMIT 1
                 """).fetchone()
+                member=db.execute("""INSERT INTO members(shg_id,name,work_mode)
+                    VALUES(%s,'Synthetic reconciliation worker','home') RETURNING id""",(shg,)).fetchone()[0]
+                window,start,end=db.execute("""INSERT INTO member_availability(member_id,start_at,end_at,hours,
+                    status,confirmed_by,confirmed_at)
+                    VALUES(%s,now()+interval '1 day',now()+interval '25 hours',1,'confirmed',%s,now())
+                    RETURNING id,start_at,end_at""",(member,actor)).fetchone()
+                allocation=db.execute("""INSERT INTO work_allocations(shg_id,order_id,order_item_id,member_id,task_id,
+                    availability_id,starts_at,ends_at,assigned_qty,assigned_hours,pay_method,pay_rate)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s,1,1,'unit',100) RETURNING id
+                    """,(shg,order,item,member,task,window,start,end)).fetchone()[0]
+                db.execute("""INSERT INTO cash_entries(shg_id,kind,amount,verified_by,evidence_ref)
+                    VALUES(%s,'opening',0,%s,'Synthetic reconciliation opening') ON CONFLICT DO NOTHING""",(shg,actor))
+                db.execute("""INSERT INTO cash_entries(shg_id,kind,amount,order_id,verified_by,evidence_ref)
+                    VALUES(%s,'customer_receipt',100,%s,%s,'Synthetic reconciliation receipt')""",(shg,order,actor))
                 batch=db.execute("""INSERT INTO production_batches(shg_id,order_item_id,product_version_id,reference)
                     VALUES(%s,%s,%s,'Synthetic reconciliation batch') RETURNING id""",(shg,item,version)).fetchone()[0]
                 report=db.execute("""INSERT INTO production_reports(shg_id,batch_id,order_item_id,product_version_id,

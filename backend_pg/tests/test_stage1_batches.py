@@ -36,13 +36,17 @@ class StageOneBatches(TestCase):
                 RAISE EXCEPTION 'Cross-SHG production recorder accepted';
               EXCEPTION WHEN foreign_key_violation THEN NULL;
               END;
-              ASSERT (SELECT count(*) FROM shg_role_assignments)=(SELECT count(*) FROM users);
+              ASSERT (SELECT count(*) FROM users u JOIN shg_role_assignments r
+                ON (r.shg_id,r.user_id,r.role)=(u.shg_id,u.id,u.role)
+                WHERE u.email IN ('coordinator@synthetic.invalid','isolation@synthetic.invalid'))=2;
             END $$;
         """)
 
     def test_simultaneous_cross_group_join_has_one_winner(self):
         with self.connect() as db:
-            users = db.execute("SELECT shg_id,id FROM users ORDER BY shg_id LIMIT 2").fetchall()
+            users = db.execute("""SELECT shg_id,id FROM users
+                WHERE email IN ('coordinator@synthetic.invalid','isolation@synthetic.invalid')
+                ORDER BY shg_id""").fetchall()
             self.assertEqual(len({tenant for tenant, _ in users}), 2)
             worker = db.execute("INSERT INTO workers DEFAULT VALUES RETURNING id").fetchone()[0]
             memberships = []
@@ -112,8 +116,13 @@ class StageOneBatches(TestCase):
         self.run_test("""
             DO $$ DECLARE tenant bigint; actor bigint; member bigint; proposal bigint; item bigint; payment bigint;
             BEGIN
-              SELECT shg_id,id INTO tenant,actor FROM users WHERE email='coordinator@synthetic.invalid';
-              SELECT id INTO member FROM members WHERE shg_id=tenant ORDER BY id LIMIT 1;
+              INSERT INTO shgs(name) VALUES('Synthetic advance guard fixture') RETURNING id INTO tenant;
+              INSERT INTO users(shg_id,email,full_name,password_hash)
+                VALUES(tenant,'advance-guard@synthetic.invalid','Synthetic coordinator','disabled-fixture') RETURNING id INTO actor;
+              INSERT INTO members(shg_id,name,work_mode)
+                VALUES(tenant,'Synthetic advance recipient','home') RETURNING id INTO member;
+              INSERT INTO cash_entries(shg_id,kind,amount,verified_by,evidence_ref)
+                VALUES(tenant,'opening',100,actor,'Synthetic advance cash opening');
               INSERT INTO financial_policies(shg_id,version,minimum_voters,minimum_yes_fraction,created_by) VALUES(tenant,900,1,1,actor);
               INSERT INTO payout_proposals(shg_id,policy_version,proposed_by) VALUES(tenant,900,actor) RETURNING id INTO proposal;
               INSERT INTO payout_items(shg_id,proposal_id,member_id,kind,amount) VALUES(tenant,proposal,member,'advance',100) RETURNING id INTO item;
