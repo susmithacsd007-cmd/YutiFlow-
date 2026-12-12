@@ -74,7 +74,9 @@ def vote(db, approval_id, approves, member_id=None, evidence=None):
 
 @router.post("/me/initial-pay/approvals/{approval_id}/vote")
 def direct(approval_id:int,body:Vote,db=Depends(member_transaction)):
-    return vote(db,approval_id,body.approves)
+    result=vote(db,approval_id,body.approves)
+    db.commit()
+    return result
 
 
 @router.post("/initial-pay/approvals/{approval_id}/assisted-vote")

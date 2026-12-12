@@ -231,8 +231,6 @@ progress::-moz-progress-bar { transition: width 220ms ease-out; }
 @media (prefers-reduced-motion: no-preference) {
   .summary-metric dd { animation: view-enter 180ms ease-out; }
 }
-.language-picker { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 650; }
-.language-picker select { background: var(--paper); color: var(--ink); border: 1px solid var(--input-edge); border-radius: 10px; padding: 8px 12px; min-height: 44px; }
 :root { font-family: "Plus Jakarta Sans", "Nirmala UI", "Noto Sans Telugu", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Gujarati", "Noto Sans Kannada", "Segoe UI", sans-serif; }
 .summary-metric { min-width: 0; }
 .summary-metric dt a span, .sidebar-links a span { min-width: 0; overflow-wrap: anywhere; }

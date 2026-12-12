@@ -75,7 +75,7 @@ def propose(body: Proposal, data=Depends(tenant)):
 
 @router.post("/me/payouts/proposals/{proposal}/vote")
 def vote(proposal: int, body: Vote, db=Depends(member_transaction)):
-    return operation(db,"SELECT yf37_vote(:proposal,:yes,NULL,NULL)",{"proposal":proposal,"yes":body.approves})
+    return operation(db,"SELECT yf37_vote(:proposal,:yes,NULL,NULL)",{"proposal":proposal,"yes":body.approves},commit=True)
 
 
 @router.post("/payouts/proposals/{proposal}/members/{member}/vote")
@@ -104,4 +104,4 @@ def private_earnings(db=Depends(member_transaction)):
 
 @router.post("/me/payments/{payment_id}/response")
 def payment_response(payment_id: int, body: PaymentResponse, db=Depends(member_transaction)):
-    return operation(db,"SELECT yf37_payment_response(:id,:decision,:evidence)",{"id":payment_id,**body.model_dump()})
+    return operation(db,"SELECT yf37_payment_response(:id,:decision,:evidence)",{"id":payment_id,**body.model_dump()},commit=True)

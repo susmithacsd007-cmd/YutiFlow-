@@ -148,25 +148,16 @@ def quotes(order_id:int,data=Depends(tenant)):
         WHERE order_id=:id AND shg_id=:shg AND snapshot->>'status'='QUOTE_ONLY' ORDER BY revision""",params).mappings()]
 
 
-@router.post("/{order_id}/quotes",status_code=201)
-def quote(order_id:int,body:Revision,key:Key,actor=Depends(coordinator),data=Depends(tenant)):
-    db,scope=data
-    params={**scope,"id":order_id}
-    prior,meta=replay(db,scope,actor,"b5.quote",key,[order_id,body.revision])
-    if prior:
-        return prior["response"]
-    row=header(db,params,lock=True)
-    if row["status"]!="draft" or row["current_version"]!=body.revision:
-        fail(409,"stale_draft","Reload the draft before requesting a quote.")
+def estimate_lines(db, scope, stock_location, deadline, order_items):
     available={}
     finished=run(db,"SELECT * FROM yf25_finished_available(:location,:needed)",
-                 {"location":row["planning_location_id"],"needed":row["due_at"]}).mappings()
+                 {"location":stock_location,"needed":deadline}).mappings()
     finished=[dict(lot) for lot in finished]
     for lot in finished:
         version=lot["product_version_id"]
         available[version]=available.get(version,Decimal(0))+lot["free"]
     lines=[]
-    for item in items(db,params):
+    for item in order_items:
         version=item["product_version_id"]
         free=max(0,int(available.get(version,0)))
         stock=min(int(item["quantity"]),free)
@@ -177,10 +168,23 @@ def quote(order_id:int,body:Revision,key:Key,actor=Depends(coordinator),data=Dep
         lines.append({**item,"finished_stock_units":stock,"new_production_units":quantity,
                       "production_estimate":pricing,"finished_goods_cost_known":stock==0})
     agreed_value=sum((line["quantity"]*line["offered_unit_price"] for line in lines),Decimal(0))
-    stored=decimal_json({"schema_version":1,"order":snapshot(db,params),"lines":lines,"agreed_value":agreed_value,
-        "finished_stock_evidence":finished,
+    return decimal_json({"lines":lines,"agreed_value":agreed_value,"finished_stock_evidence":finished})
+
+
+@router.post("/{order_id}/quotes",status_code=201)
+def quote(order_id:int,body:Revision,key:Key,actor=Depends(coordinator),data=Depends(tenant)):
+    db,scope=data
+    params={**scope,"id":order_id}
+    prior,meta=replay(db,scope,actor,"b5.quote",key,[order_id,body.revision])
+    if prior:
+        return prior["response"]
+    row=header(db,params,lock=True)
+    if row["status"]!="draft" or row["current_version"]!=body.revision:
+        fail(409,"stale_draft","Reload the draft before requesting a quote.")
+    estimate=estimate_lines(db,scope,row["planning_location_id"],row["due_at"],items(db,params))
+    stored={"schema_version":1,"order":snapshot(db,params),**estimate,
         "pricing_exception_approved":False,"finished_stock_cost_treatment":"Historical finished stock cost is not estimated.",
-        "status":"QUOTE_ONLY"})
+        "status":"QUOTE_ONLY"}
     revision=run(db,"""INSERT INTO order_quote_revisions(shg_id,order_id,revision,order_version,snapshot,created_by)
         SELECT :shg,:id,coalesce(max(revision),0)+1,:version,CAST(:body AS jsonb),:actor
         FROM order_quote_revisions WHERE order_id=:id AND shg_id=:shg RETURNING revision""",

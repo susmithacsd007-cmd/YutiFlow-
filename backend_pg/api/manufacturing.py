@@ -4,12 +4,15 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends
 from fastapi.encoders import jsonable_encoder
+from pydantic import model_validator
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from backend_pg.api.prototype import fail, tenant
+from backend_pg.api.orders import Key
+from backend_pg.api.prototype import coordinator, fail, tenant
 from backend_pg.engines.manufacturing import convert, estimate
-from backend_pg.schemas.manufacturing import Category, Product, Profile, Publish, QuoteRequest, State, UpdateProfile, Variant
+from backend_pg.schemas.manufacturing import Category, Name, Product, Profile, Publish, QuoteRequest, State, UpdateProfile, Variant
+from backend_pg.services.operations import record as record_operation, replay
 
 router = APIRouter(prefix="/catalog")
 
@@ -114,9 +117,7 @@ def variant_row(db,params):
     return dict(row)
 
 
-@router.post("/products/{product_id}/variants",status_code=201)
-def create_variant(product_id:int,body:Variant,data=Depends(tenant)):
-    db,scope=data
+def insert_variant(db, scope, product_id, body):
     params={**scope,"product":product_id,"name":body.name,"sku":body.sku,"attributes":body.model_dump_json(include={"attributes"})}
     if product_row(db,params)["archived_at"] is not None:
         fail(409,"product_inactive","Activate this product first.")
@@ -129,6 +130,13 @@ def create_variant(product_id:int,body:Variant,data=Depends(tenant)):
         raise
     result=variant_row(db,{**params,"variant":record})
     audited(db,scope,"catalog.variant_created","product_variant",record)
+    return result
+
+
+@router.post("/products/{product_id}/variants",status_code=201)
+def create_variant(product_id:int,body:Variant,data=Depends(tenant)):
+    db,scope=data
+    result=insert_variant(db,scope,product_id,body)
     db.commit()
     return result
 
@@ -226,9 +234,7 @@ def profiles(product_id:int,variant_id:int,data=Depends(tenant)):
         FROM product_versions WHERE variant_id=:variant AND shg_id=:shg ORDER BY version_no""",params).mappings()]
 
 
-@router.post("/products/{product_id}/variants/{variant_id}/profiles",status_code=201)
-def create_profile(product_id:int,variant_id:int,body:Profile,data=Depends(tenant)):
-    db,scope=data
+def insert_profile(db,scope,product_id,variant_id,body):
     params={**scope,"product":product_id,"variant":variant_id,**profile_params(body)}
     variant=variant_row(db,params)
     if not variant["is_active"] or variant["archived_at"] is not None:
@@ -243,6 +249,13 @@ def create_profile(product_id:int,variant_id:int,body:Profile,data=Depends(tenan
     replace_components(db,params,body)
     result=stored_profile(db,params)
     audited(db,scope,"catalog.profile_created","product_version",record)
+    return result
+
+
+@router.post("/products/{product_id}/variants/{variant_id}/profiles",status_code=201)
+def create_profile(product_id:int,variant_id:int,body:Profile,data=Depends(tenant)):
+    db,scope=data
+    result=insert_profile(db,scope,product_id,variant_id,body)
     db.commit()
     return result
 
@@ -326,12 +339,10 @@ def validate_profile(version_id:int,data=Depends(tenant)):
     return {"ready":not missing,"missing":missing,"revision":row["draft_revision"]}
 
 
-@router.post("/profiles/{version_id}/publish")
-def publish_profile(version_id:int,body:Publish,data=Depends(tenant)):
-    db,scope=data
+def publish(db,scope,version_id,revision):
     params={**scope,"version":version_id}
     row=stored_profile(db,params,lock=True)
-    check_draft(row,body.revision)
+    check_draft(row,revision)
     variant=variant_row(db,{**scope,"product":row["product_id"],"variant":row["variant_id"]})
     if not variant["is_active"] or variant["archived_at"] is not None:
         fail(409,"variant_inactive","Activate the product and variant before publishing.")
@@ -341,5 +352,49 @@ def publish_profile(version_id:int,body:Publish,data=Depends(tenant)):
         WHERE id=:version AND shg_id=:shg""",params)
     result=stored_profile(db,params)
     audited(db,scope,"catalog.profile_published","product_version",version_id)
+    return result
+
+
+@router.post("/profiles/{version_id}/publish")
+def publish_profile(version_id:int,body:Publish,data=Depends(tenant)):
+    db,scope=data
+    result=publish(db,scope,version_id,body.revision)
+    db.commit()
+    return result
+
+
+class QuickRecipe(Profile):
+    variant_name: Name
+
+    @model_validator(mode="after")
+    def check_supported_recipe(self):
+        if len(self.stages) != 1 or self.stages[0].kind != "active":
+            raise ValueError("This order workflow supports one active production stage.")
+        pay = self.stages[0].pay
+        if pay is None or pay.basis != "piece" or pay.piece_basis != "starts":
+            raise ValueError("Enter a piece rate for each unit started.")
+        return self
+
+
+@router.post("/products/{product_id}/recipes",status_code=201)
+def save_recipe(product_id: int, body: QuickRecipe, key: Key, actor=Depends(coordinator), data=Depends(tenant)):
+    db, scope = data
+    prior, metadata = replay(db, scope, actor, "catalog.recipe", key, [product_id, body.model_dump(mode="json")])
+    if prior:
+        return prior["response"]
+    params = {**scope, "product": product_id, "name": body.variant_name}
+    product = run(db, "SELECT archived_at FROM products WHERE id=:product AND shg_id=:shg FOR UPDATE", params).one_or_none()
+    if product is None or product.archived_at is not None:
+        fail(404,"product_inactive","Choose an active product from your group.")
+    variants = list(run(db,"""SELECT id FROM product_variants WHERE product_id=:product AND shg_id=:shg
+        AND lower(variant_name)=lower(:name) AND is_active ORDER BY id LIMIT 2""",params).scalars())
+    if len(variants) > 1:
+        fail(409,"recipe_variant_ambiguous","Choose a distinct name for this product size.")
+    variant_id = variants[0] if variants else insert_variant(db, scope, product_id, Variant(name=body.variant_name))["id"]
+    profile = Profile.model_validate(body.model_dump(exclude={"variant_name"}))
+    draft = insert_profile(db, scope, product_id, variant_id, profile)
+    published = publish(db, scope, draft["id"], draft["draft_revision"])
+    result = {"version_id": published["id"]}
+    record_operation(db,metadata,published["id"],result,entity="product_version")
     db.commit()
     return result

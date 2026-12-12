@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
-Language = Literal["en", "hi", "te", "mr", "ta", "gu", "kn"]
+Language = Literal["en", "hi", "te", "mr", "ta", "gu", "kn", "or", "bn"]
 Revision = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
 
 

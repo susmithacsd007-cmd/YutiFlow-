@@ -1,5 +1,6 @@
 """Run-scoped, read and simulation tools for an external agent."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -46,30 +47,40 @@ class ToolCredential(Contract):
 
 @access.post("/agent-access/token", response_model=ToolCredential)
 def issue_tool_token(body: ToolGrant, request: Request, response: Response, actor=Depends(coordinator), data=Depends(tenant)):
-    grant = ToolActor(actor.user_id, actor.shg_id, actor.name, actor.role, tuple(sorted(set(body.tools))))
-    try:
-        token = request.app.state.tool_sessions.issue(grant)
-    except SessionCapacityReached:
-        fail(429,"tool_sessions_full","Too many active agent runs.")
+    token = grant_tools(request, actor, body.tools)
     response.headers["Cache-Control"]="no-store"
     return ToolCredential(access_token=token,token_type="Bearer",expires_in=TOOL_TTL)
 
 
+def grant_tools(request, actor, allowed):
+    grant = ToolActor(actor.user_id, actor.shg_id, actor.name, actor.role, tuple(sorted(set(allowed))))
+    try:
+        return request.app.state.tool_sessions.issue(grant)
+    except SessionCapacityReached:
+        fail(429,"tool_sessions_full","Too many active agent runs.")
+
+
+@contextmanager
+def tool_transaction(request, token, tool: Tool):
+    actor = request.app.state.tool_sessions.get(token) if token else None
+    if actor is None:
+        fail(401,"tool_authentication_required","Obtain a current agent run token from the coordinator.")
+    if tool not in actor.allowed_tools:
+        fail(403,"tool_not_allowed","This run is not authorized for that tool.")
+    with session_factory(request)() as db:
+        try:
+            if tool != "recovery_preview":
+                db.execute(text("SET TRANSACTION READ ONLY"))
+            profile(db,actor)
+            yield db, {"shg":actor.shg_id}
+        finally:
+            db.rollback()
+
+
 def tool_access(tool: Tool):
     def dependency(request: Request, credentials: HTTPAuthorizationCredentials | None=Depends(tool_bearer)):
-        actor = request.app.state.tool_sessions.get(credentials.credentials) if credentials else None
-        if actor is None:
-            fail(401,"tool_authentication_required","Obtain a current agent run token from the coordinator.")
-        if tool not in actor.allowed_tools:
-            fail(403,"tool_not_allowed","This run is not authorized for that tool.")
-        with session_factory(request)() as db:
-            try:
-                if tool!="recovery_preview":
-                    db.execute(text("SET TRANSACTION READ ONLY"))
-                profile(db,actor)
-                yield db, {"shg":actor.shg_id}
-            finally:
-                db.rollback()
+        with tool_transaction(request, credentials.credentials if credentials else None, tool) as data:
+            yield data
     return dependency
 
 
@@ -162,16 +173,20 @@ class Feasibility(Contract):
 
 @tools.post("/orders/{order_id}/feasibility", response_model=Feasibility)
 def feasibility(order_id: PathId, body: FeasibilityInput,data=Depends(tool_access("feasibility"))):
+    _, result = evaluate_quote(order_id, body.quote_revision, data)
+    return {key:result[key] for key in Feasibility.model_fields}
+
+
+def evaluate_quote(order_id, revision, data):
     db,scope=data
-    params={**scope,"id":order_id,"revision":body.quote_revision}
+    params={**scope,"id":order_id,"revision":revision}
     order=planned_orders.header(db,params)
     quoted=planned_orders.run(db,"""SELECT order_version,snapshot FROM order_quote_revisions
         WHERE order_id=:id AND shg_id=:shg AND revision=:revision AND snapshot->>'status'='QUOTE_ONLY'""",
         params).mappings().one_or_none()
     if quoted is None or quoted["order_version"]!=order["current_version"] or order["status"]!="draft":
         fail(409,"stale_quote","Quote the current draft before simulation.")
-    result=assess(db,scope,order,quoted["snapshot"],body.quote_revision)
-    return {key:result[key] for key in Feasibility.model_fields}
+    return quoted["snapshot"], assess(db,scope,order,quoted["snapshot"],revision)
 
 
 class ItemProgress(Contract):

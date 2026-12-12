@@ -6,6 +6,7 @@ import { LanguageProvider } from "./components/Language";
 import "./styles.css";
 import "./theme.css";
 import "./monochrome.css";
+import "./workspace.css";
 import { ThemeProvider } from "./components/Theme";
 
 createRoot(document.getElementById("root")!).render(

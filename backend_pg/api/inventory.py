@@ -432,7 +432,8 @@ def consumption_cost(order_id:int,data=Depends(tenant)):
     db,scope=data
     require(db,"SELECT id FROM orders WHERE id=:order AND shg_id=:shg",{**scope,"order":order_id})
     rows=run(db,"""SELECT l.material_id,m.stock_unit,-sum(v.qty_delta) AS quantity,
-        -sum(v.qty_delta*l.unit_cost) AS cost FROM inventory_movements v
+        CASE WHEN bool_and(l.unit_cost IS NOT NULL) THEN -sum(v.qty_delta*l.unit_cost) END AS cost
+        FROM inventory_movements v
         JOIN material_reservations r ON r.id=v.reservation_id AND r.shg_id=v.shg_id
         JOIN material_lots l ON l.id=v.lot_id AND l.shg_id=v.shg_id
         JOIN materials m ON m.id=l.material_id AND m.shg_id=l.shg_id

@@ -25,6 +25,8 @@ class AssistedResponse(Response):
 
 
 def member_transaction(request:Request,actor=Depends(authenticated)):
+    # Write endpoints commit before returning. Dependency teardown may run after
+    # the HTTP response, when the browser can already be requesting fresh state.
     if actor.role!="viewer":
         fail(403,"member_required","Sign in with your linked member account.")
     with session_factory(request).begin() as db:
@@ -82,7 +84,9 @@ def save_response(db,allocation_id,member_id,decision,evidence):
 
 @router.post("/me/work/{allocation_id}/response")
 def respond(allocation_id:int,body:Response,db=Depends(member_transaction)):
-    return save_response(db,allocation_id,None,body.decision,None)
+    result=save_response(db,allocation_id,None,body.decision,None)
+    db.commit()
+    return result
 
 
 @router.post("/members/{member_id}/work/{allocation_id}/response")
@@ -112,7 +116,9 @@ def accept_piece_offer(db,offer,member=None,evidence=None):
 
 @router.post("/me/work-offers/{offer}/accept")
 def direct_offer(offer:int,db=Depends(member_transaction)):
-    return accept_piece_offer(db,offer)
+    result=accept_piece_offer(db,offer)
+    db.commit()
+    return result
 
 
 @router.get("/me/work-offers")
