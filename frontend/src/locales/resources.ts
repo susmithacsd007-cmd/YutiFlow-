@@ -1,8 +1,13 @@
 import { featureMessages } from "./features";
+import { assistantMessages } from "./assistant";
+import { workspaceMessages } from "./workspace";
+import { orderMessages } from "./workspaceOrders";
+import { odiaBengaliMessages } from "./odiaBengali";
 
-export const languages = { en: "English", hi: "हिन्दी", te: "తెలుగు", mr: "मराठी", ta: "தமிழ்", gu: "ગુજરાતી", kn: "ಕನ್ನಡ" };
+export const languages = { en: "English", hi: "हिन्दी", te: "తెలుగు", mr: "मराठी", ta: "தமிழ்", gu: "ગુજરાતી", kn: "ಕನ್ನಡ", or: "ଓଡ଼ିଆ", bn: "বাংলা" };
 export type Language = keyof typeof languages;
 export const coreMessages: Record<string, readonly string[]> = {
+  "Back to top": ["ऊपर जाएं", "పైకి వెళ్లండి", "वर जा", "மேலே செல்லவும்", "ઉપર જાઓ", "ಮೇಲಕ್ಕೆ ಹೋಗಿ"],
   "Progress unavailable": ["प्रगति उपलब्ध नहीं है","పురోగతి వివరాలు అందుబాటులో లేవు","प्रगतीची माहिती उपलब्ध नाही","முன்னேற்றத் தகவல் கிடைக்கவில்லை","પ્રગતિની માહિતી ઉપલબ્ધ નથી","ಪ್ರಗತಿಯ ಮಾಹಿತಿ ಲಭ್ಯವಿಲ್ಲ"],
   "Not available": ["उपलब्ध नहीं है","అందుబాటులో లేదు","उपलब्ध नाही","கிடைக்கவில்லை","ઉપલબ્ધ નથી","ಲಭ್ಯವಿಲ್ಲ"],
   "At risk": ["जोखिम में","ప్రమాదంలో","धोक्यात","ஆபத்தில்","જોખમમાં","ಅಪಾಯದಲ್ಲಿದೆ"],
@@ -61,7 +66,11 @@ export const coreMessages: Record<string, readonly string[]> = {
 const codes = ["hi", "te", "mr", "ta", "gu", "kn"];
 export type Values = Record<string, string | number>;
 export function translate(language: Language, text: string, values?: Values) {
-  const message = (featureMessages[text] ?? coreMessages[text])?.[codes.indexOf(language)] ?? text;
+  const standard = language === "or" || language === "bn"
+    ? odiaBengaliMessages[text]?.[language === "or" ? 0 : 1]
+    : (workspaceMessages[text] ?? orderMessages[text] ?? featureMessages[text] ?? coreMessages[text])?.[codes.indexOf(language)];
+  const translated = assistantMessages[text]?.[["hi", "te", "or", "bn"].indexOf(language)] ?? standard;
+  const message = translated ?? text;
   if (!values) return message;
   const numbers = new Intl.NumberFormat(language + "-IN");
   return message.replace(/\{(\w+)\}/g, (match, key: string) => {

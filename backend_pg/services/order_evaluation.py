@@ -13,6 +13,7 @@ from backend_pg.api.inventory import balance_for, decimal_json
 from backend_pg.api.manufacturing import stored_profile
 from backend_pg.api.prototype import fail
 from backend_pg.engines.commitment_plan import commitment_plan
+from backend_pg.engines.feasibility import intervals
 from backend_pg.engines.manufacturing import ceil_count, stage_earnings
 from backend_pg.engines.schedule import Stage, Window, cash_trough, construct
 
@@ -160,6 +161,7 @@ def assess(db,scope,order,quote,quote_revision):
         binding.append("cash_before_unverified_receipts")
     lower_bound=max((stage.duration+stage.lag for stage in stages),default=timedelta())
     slots=None
+    schedule_gap = None
     if deadline<=now or now+lower_bound>deadline:
         verdict="PROVEN_INFEASIBLE"
         binding.append("minimum_stage_elapsed_time")
@@ -170,6 +172,21 @@ def assess(db,scope,order,quote,quote_revision):
         if slots is None or not verify(stages,usable,occupied,now,deadline,slots):
             verdict="UNKNOWN"
             binding.append("no_verified_whole_stage_schedule")
+            if len(stages) == 1 and stages[0].active:
+                stage = stages[0]
+                longest = max((
+                    min(end - start, window.daily_budget)
+                    for window in usable
+                    if stage.skill is None or stage.skill in window.skills
+                    for start, end in intervals(
+                        max(now + stage.lag, window.starts), min(deadline, window.ends),
+                        [(start, end, None) for start, end in sorted(occupied[window.member])],
+                    )
+                ), default=timedelta())
+                schedule_gap = {
+                    "required_minutes": minutes(stage.duration),
+                    "available_minutes": minutes(longest),
+                }
         else:
             verdict="CONDITIONALLY_FEASIBLE" if binding else "PROVEN_FEASIBLE"
     state=decimal_json({"order_revision":order["current_version"],"deadline":deadline,"location":location,
@@ -200,7 +217,7 @@ def assess(db,scope,order,quote,quote_revision):
     return decimal_json({"schema_version":1,"status":"EVALUATION","verdict":verdict,"quote_revision":quote_revision,
         "fingerprint":fingerprint,"resource_snapshot":state,"as_of":now,"binding":binding,"missing":missing,
         "material_requirements":materials,"estimated_cash_required":cash_need,"cash_trough":trough,
-        "schedule":[asdict(slot) for slot in slots or []],"allocation_reasons":reasons,
+        "schedule":[asdict(slot) for slot in slots or []],"allocation_reasons":reasons,"schedule_gap":schedule_gap,
         "estimated_completion":max((slot.ends for slot in slots),default=now) if slots is not None else None,
         "assumptions":["Whole stages only; sequence follows published stage order",
             "Requires materials at the start and eligible through the deadline",

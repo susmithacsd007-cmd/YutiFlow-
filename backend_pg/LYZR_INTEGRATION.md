@@ -1,6 +1,10 @@
-# YuktiFlow agent tool handoff
+# YuktiFlow and Lyzr
 
-The agent runs outside YuktiFlow. Import `LYZR_TOOLS.openapi.json` or fetch `GET /api/v1/agent-tools/openapi.json`. Set its server URL to the HTTPS backend origin plus `/api/v1/agent-tools`. Use a single FastAPI worker for this prototype because credentials are held in memory.
+In the PostgreSQL website, FastAPI calls the configured Lyzr agent for order intake, disruption interpretation and explanations. Configure `LYZR_API_KEY`, `LYZR_USER_ID` and either `LYZR_INVENTORY_AGENT_ID` or `LYZR_AGENT_ID` on the backend. The browser uses its regular YuktiFlow session. The backend keeps tool credentials server-side and sends the relevant fields from the scoped tool handlers to the agent. The earnings explanation receives only the signed-in member’s totals, accepted quantities and agreed rates.
+
+The recovery preview uses a short-lived grant that is revoked at the end of the request. Comparison uses the simulator's verified outcomes. The website ranks feasible options that cover all remaining units by total additional cost and then completion time. The coordinator prepares fresh options to request consent, both affected members consent in My Work, and the coordinator records approval before applying the plan. Recovery execution validates the evidence again.
+
+For a separate external tool runner, import `LYZR_TOOLS.openapi.json` or fetch `GET /api/v1/agent-tools/openapi.json`. Set its server URL to the HTTPS backend origin plus `/api/v1/agent-tools`. Use a single FastAPI worker because prototype credentials are held in memory.
 
 ## Run credentials
 

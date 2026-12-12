@@ -392,7 +392,7 @@ def allocate(body: Allocation, key: Key, actor=Depends(coordinator), data=Depend
 
 class Disruption(BaseModel):
     orderId: str = Field(min_length=1, max_length=50)
-    type: Literal["material_delay", "member_unavailable", "other"]
+    type: Literal["material_delay", "material_shortage", "member_unavailable", "quality_failure", "production_delay", "other"]
     details: str = Field(min_length=1, max_length=1000)
     affectedMemberId: int | None = Field(default=None, strict=True, gt=0)
     affectedMaterialId: int | None = Field(default=None, strict=True, gt=0)
@@ -404,7 +404,7 @@ def report_disruption(body: Disruption, key: Key, actor=Depends(coordinator), da
     existing, meta = replay(db, params, actor, "api_disruption_report", key, body.model_dump(mode="json"))
     if existing:
         return existing["response"]
-    order = execute(db, """SELECT id,status FROM orders WHERE shg_id=:shg AND order_no=:identifier FOR UPDATE""",
+    order = execute(db, """SELECT id,status,planning_location_id FROM orders WHERE shg_id=:shg AND order_no=:identifier FOR UPDATE""",
                     {**params, "identifier": body.orderId}).one_or_none()
     if order is None:
         fail(404, "order_not_found", "Order not found.")
@@ -423,8 +423,10 @@ def report_disruption(body: Disruption, key: Key, actor=Depends(coordinator), da
          VALUES (:oid,:kind,:details,:actor,:member,:material,'confirmed',:actor,now()) RETURNING id""",
          {**meta, "oid": order.id, "kind": body.type, "details": body.details.strip(),
           "member": body.affectedMemberId, "material": body.affectedMaterialId}).scalar_one()
-    execute(db, """UPDATE orders SET current_version=current_version+1 WHERE id=:oid AND shg_id=:shg""",
-            {**params,"oid":order.id})
+    # A planned order's recovery fingerprint already includes confirmed disruptions.
+    if order.planning_location_id is None:
+        execute(db, """UPDATE orders SET current_version=current_version+1 WHERE id=:oid AND shg_id=:shg""",
+                {**params,"oid":order.id})
     response = {"id": str(disruption_id)}
     record(db, meta, order.id, response)
     db.commit()

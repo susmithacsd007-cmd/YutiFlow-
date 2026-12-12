@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import { auth } from "../api/auth";
-import { isLive } from "../api/client";
+import { isLive, isPostgres } from "../api/client";
 import { Brand } from "../components/Layout";
 import { Button, Card, Field, State } from "../components/ui";
 import { demoCredentials } from "../mocks/demo";
@@ -29,15 +29,12 @@ export default function Login({ onSignIn, sessionNotice }: { onSignIn: (coordina
     }
   }
 
-  return <main className="login login--entry">
+  return <main className="login login-compact">
     <div className="login-wrap">
-      <div className="login-brand"><Brand />
-        <p>Orders, work and payments for your self-help group.</p>
-      </div>
       <Card className="login-card">
-        <div className="spread"><LanguagePicker /></div>
+        <div className="login-bar"><Brand/><LanguagePicker /></div>
         <h1>{t(isLive ? "Sign in" : "Coordinator sign in")}</h1>
-        <p>{t(isLive ? "Use your coordinator or linked member account." : "Open the YuktiFlow workspace.")}</p>
+        {!isLive && <p>{t("Open the YuktiFlow workspace.")}</p>}
         <form onSubmit={submit} className="login-form" aria-busy={busy}>
           <Field label={t("Email")} type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />
           <Field label={t("Password")} type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
@@ -45,7 +42,7 @@ export default function Login({ onSignIn, sessionNotice }: { onSignIn: (coordina
           {busy && <State kind="loading">Signing in…</State>}
           <Button type="submit" disabled={busy}>{t("Sign in")} <ArrowRight size={17} aria-hidden="true" /></Button>
         </form>
-        {isLive && <p className="muted"><Link className="inline-link" to="/register">{t("Register an SHG")}</Link></p>}
+        {isLive && <p className="muted"><Link className="inline-link" to="/register">{t(isPostgres ? "Create an account" : "Register an SHG")}</Link></p>}
       </Card>
     </div>
   </main>;

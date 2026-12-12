@@ -1,8 +1,18 @@
 import { useEffect, useState } from "react";
+import "./workflow.css";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { auth } from "./api/auth";
 import { validOrderContext } from "./api/orderContext";
-import { isLive } from "./api/client";
+import { isLive, isPostgres } from "./api/client";
+import PostgresOrders from "./pages/PostgresOrders";
+import PostgresOrder from "./pages/PostgresOrder";
+import PostgresMember from "./pages/PostgresMember";
+import PostgresLayout from "./components/PostgresLayout";
+import PostgresHome from "./pages/PostgresHome";
+import PostgresInventory from "./pages/PostgresInventory";
+import PostgresMembers from "./pages/PostgresMembers";
+import PostgresRegister from "./pages/PostgresRegister";
+import PostgresAssistant from "./pages/PostgresAssistant";
 import Setup from "./pages/Setup";
 import Register from "./pages/Register";
 import Layout from "./components/Layout";
@@ -20,7 +30,7 @@ import MemberWork from "./pages/MemberWork";
 import { State } from "./components/ui";
 import type { Coordinator } from "./types/auth";
 
-const protectedPaths = new Set(["/", "/orders", "/work", "/yukti-ai", "/earnings", "/setup", "/members", "/materials", "/products", "/notifications", "/settings"]);
+const protectedPaths = new Set(["/", "/orders", "/inventory", "/work", "/yukti-ai", "/earnings", "/setup", "/members", "/materials", "/products", "/notifications", "/settings"]);
 
 export default function App() {
   const [coordinator, setCoordinator] = useState<Coordinator | null>();
@@ -45,7 +55,7 @@ export default function App() {
     ? new URL(requestedPath, window.location.origin) : undefined;
   if (candidate?.searchParams.has("order") && !validOrderContext(candidate.searchParams.get("order"))) candidate.searchParams.delete("order");
   const returnPath = candidate && candidate.origin === window.location.origin &&
-    (protectedPaths.has(candidate.pathname) || /^\/orders\/(new|(?:YF|DEMO)-\d+(?:\/edit)?)$/.test(candidate.pathname))
+    (protectedPaths.has(candidate.pathname) || /^\/orders\/(new|(?:(?:YF|DEMO)-)?\d+(?:\/edit)?)$/.test(candidate.pathname))
     ? candidate.pathname + candidate.search + candidate.hash : "/";
 
   function signIn(session: Coordinator) {
@@ -62,30 +72,31 @@ export default function App() {
   if (coordinator === undefined) return <main className="main"><State kind="loading">Checking session…</State></main>;
 
   if (coordinator?.role === "viewer") return <Routes>
-    <Route path="/my-work" element={<MemberWork member={coordinator} signOut={signOut} />} />
+    <Route path="/my-work" element={isPostgres ? <PostgresMember member={coordinator} signOut={signOut}/> : <MemberWork member={coordinator} signOut={signOut} />} />
     <Route path="*" element={<Navigate to="/my-work" replace />} />
   </Routes>;
 
   return <Routes>
-    <Route path="/register" element={isLive && !coordinator ? <Register /> : <Navigate to="/login" replace />} />
+    <Route path="/register" element={coordinator ? <Navigate to="/" replace /> : isPostgres ? <PostgresRegister onSignIn={signIn}/> : isLive ? <Register /> : <Navigate to="/login" replace />} />
     <Route path="/login" element={coordinator ? <Navigate replace to={returnPath} /> : <Login onSignIn={signIn} sessionNotice={sessionNotice} />} />
     <Route element={coordinator
-      ? <Layout coordinator={coordinator} signOut={signOut} />
+      ? isPostgres ? <PostgresLayout signOut={signOut}/> : <Layout coordinator={coordinator} signOut={signOut} />
       : <Navigate replace to="/login" state={{ from: location.pathname + location.search + location.hash }} />}>
-      <Route index element={<Home />} />
+      <Route index element={isPostgres ? <PostgresHome/> : <Home />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="/notifications" element={<Notifications />} />
       <Route path="/setup" element={<Setup />} />
-      <Route path="/members" element={<Setup section="members" />} />
+      <Route path="/members" element={isPostgres ? <PostgresMembers/> : <Setup section="members" />} />
       <Route path="/materials" element={<Setup section="materials" />} />
       <Route path="/products" element={<Setup section="products" />} />
-      <Route path="/orders" element={<Orders />} />
-      <Route path="/orders/new" element={<NewOrder />} />
-      <Route path="/orders/:orderId/edit" element={<NewOrder />} />
-      <Route path="/orders/:orderId" element={<OrderDetail />} />
-      <Route path="/work" element={<Work />} />
-      <Route path="/yukti-ai" element={<YuktiAI />} />
-      <Route path="/earnings" element={<EarningsPage />} />
+      <Route path="/orders" element={isPostgres ? <PostgresOrders/> : <Orders />} />
+      <Route path="/orders/new" element={isPostgres ? <PostgresOrders create/> : <NewOrder />} />
+      <Route path="/orders/:orderId/edit" element={isPostgres ? <PostgresOrder/> : <NewOrder />} />
+      <Route path="/orders/:orderId" element={isPostgres ? <PostgresOrder/> : <OrderDetail />} />
+      <Route path="/inventory" element={isPostgres ? <PostgresInventory/> : <Navigate to="/materials" replace/>} />
+      <Route path="/work" element={isPostgres ? <Navigate to="/inventory" replace/> : <Work />} />
+      <Route path="/yukti-ai" element={isPostgres ? <PostgresAssistant/> : <YuktiAI />} />
+      <Route path="/earnings" element={isPostgres ? <PostgresOrders title="Earnings and payouts"/> : <EarningsPage />} />
       <Route path="*" element={<Navigate replace to="/" />} />
     </Route>
   </Routes>;

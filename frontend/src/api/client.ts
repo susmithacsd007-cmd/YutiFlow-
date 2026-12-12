@@ -3,6 +3,7 @@ const mode = value.VITE_DATA_MODE ?? "mock";
 if (mode !== "mock" && mode !== "live") throw new Error("VITE_DATA_MODE must be mock or live.");
 
 export const isLive = mode === "live";
+export const isPostgres = isLive && value.VITE_BACKEND !== "sqlite";
 const base = (value.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
 const tokenKey = "yuktiflow.live.token";
 
@@ -16,7 +17,7 @@ export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-export async function request<T>(path: string, input?: unknown, key?: string): Promise<T> {
+export async function request<T>(path: string, input?: unknown, key?: string, method?: "GET" | "POST" | "PUT", timeout = 12000): Promise<T> {
   if (!base) throw new Error("Set VITE_API_BASE_URL to the FastAPI /api/v1 address.");
   const token = liveSession.get();
   const headers = new Headers();
@@ -25,8 +26,8 @@ export async function request<T>(path: string, input?: unknown, key?: string): P
   if (token) headers.set("Authorization", `Bearer ${token}`);
   let response: Response;
   try {
-    response = await fetch(base + path, { method: input === undefined ? "GET" : "POST", headers,
-      body: input === undefined ? undefined : JSON.stringify(input), signal: AbortSignal.timeout(12000) });
+    response = await fetch(base + path, { method: method ?? (input === undefined ? "GET" : "POST"), headers,
+      body: input === undefined ? undefined : JSON.stringify(input), signal: AbortSignal.timeout(timeout) });
   } catch {
     throw new Error("Could not reach FastAPI. Check that the backend is running and retry.");
   }

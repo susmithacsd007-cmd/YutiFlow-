@@ -66,7 +66,9 @@ def report(db, allocation, member, body, key, evidence):
 
 @router.post("/me/work/{allocation}/production", status_code=201)
 def direct(allocation: int, body: Report, key: Key, db=Depends(member_transaction)):
-    return report(db, allocation, None, body, key, None)
+    result = report(db, allocation, None, body, key, None)
+    db.commit()
+    return result
 
 
 @router.get("/me/production")
@@ -133,7 +135,7 @@ def active_risks(db, params, order, items):
 
     for work in db.execute(text("SELECT * FROM yf36_unfinished_work(:order)"),params).mappings():
         if work["withdrawn"]:
-            add("member_unavailable",work["member_id"],"warning","Member withdrew with assigned work unreported.",dict(work))
+            add("member_unavailable",work["allocation_id"],"warning","Member withdrew with assigned work unreported.",dict(work))
         if work["ends_at"] < now:
             add("work_overdue",work["allocation_id"],"critical","Assigned work passed its deadline with units unreported.",dict(work))
     if unfinished and order["due_at"] < now:
@@ -176,13 +178,14 @@ def active_risks(db, params, order, items):
     for disruption in db.execute(text("""
         SELECT id,type,affected_member_id,affected_material_id,effective_from,effective_to
         FROM disruption_events WHERE shg_id=:shg AND order_id=:order AND status='confirmed'
-            AND type IN ('member_unavailable','material_shortage','material_delay','quality_failure')
+            AND type IN ('member_unavailable','material_shortage','material_delay','quality_failure','production_delay','other')
             AND (effective_from IS NULL OR effective_from<=:now) AND (effective_to IS NULL OR effective_to>=:now)
         ORDER BY id
     """),{**params,"now":now}).mappings():
         cause = disruption["type"]
         entity = disruption["affected_member_id"] or disruption["affected_material_id"] or "order"
-        matching = [key for key in risks if key[0]==cause and (entity=="order" or key[1]==entity)]
+        matching = [key for key, risk in risks.items() if key[0]==cause and (entity=="order" or
+                    (risk["evidence"].get("member_id") == entity if cause == "member_unavailable" else key[1] == entity))]
         if not matching:
             add(cause,entity,"warning","A coordinator confirmed an active disruption.",{})
             matching = [(cause,entity)]

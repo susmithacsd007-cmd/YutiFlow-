@@ -20,6 +20,6 @@ npm ci
 npm run dev
 ~~~
 
-The frontend defaults to synthetic sample data. Use its environment configuration for live mode. PostgreSQL backend development is at revision 024, with B0 through B3 implemented and verified against disposable PostgreSQL 16. The revision 021 blueprint describes the original backend development baseline and migration history records later changes.
+The frontend defaults to synthetic sample data. Run `npm run dev:postgres` inside `frontend` for live PostgreSQL, including group setup, inventory, and the order-to-payout screens. See [workflow startup](frontend/POSTGRES_WORKFLOW.md). The backend migration head is revision 045. The revision 021 blueprint describes the original development baseline. Later migrations and [backend readiness](backend_pg/BACKEND_COMPLETION.md) describe subsequent implementation.
 
 Keep the root launch scripts, database bootstrap files and legacy SQLite Python modules at their current paths. Some existing commands and imports rely on them.
